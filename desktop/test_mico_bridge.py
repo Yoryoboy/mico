@@ -68,7 +68,7 @@ class SequencerTest(unittest.TestCase):
     def test_short_gap_is_concealed(self):
         seqr = bridge.Sequencer(FakeDecoder())
         self.assertEqual(self.feed(seqr, 1, 4), [b"D\x01", b"C", b"C", b"D\x04"])
-        self.assertEqual(seqr.concealed, 2)
+        self.assertEqual((seqr.lost, seqr.concealed), (2, 2))
 
     def test_late_and_duplicate_packets_are_dropped(self):
         seqr = bridge.Sequencer(FakeDecoder())
@@ -78,7 +78,8 @@ class SequencerTest(unittest.TestCase):
     def test_long_gap_resyncs_without_concealing(self):
         seqr = bridge.Sequencer(FakeDecoder(), max_gap=5)
         self.assertEqual(self.feed(seqr, 1, 100, 101), [b"D\x01", b"D\x64", b"D\x65"])
-        self.assertEqual(seqr.concealed, 0)
+        self.assertEqual((seqr.lost, seqr.concealed), (98, 0))  # still counted as lost
+        self.assertEqual(seqr.summary(), "3 paquetes, 98 perdidos (0 ocultados), 0 tardíos")
 
     def test_sequence_wraps_around(self):
         seqr = bridge.Sequencer(FakeDecoder())

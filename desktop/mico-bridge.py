@@ -46,6 +46,7 @@ UDP_HELLO = b"MICOU"
 HELLO_EVERY = 1.0  # seconds between UDP keepalives (the tablet gives up after 5 s)
 AUDIO_TIMEOUT = 3.0  # seconds without audio before reconnecting
 MAX_GAP = 5  # lost packets concealed by the decoder; a longer gap just resyncs
+UDP_RETRY = 60  # seconds on TCP before trying UDP again after it failed
 F_SETPIPE_SZ = 1031
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "mico" / "config.json"
 
@@ -227,7 +228,7 @@ class Sequencer:
         self.decoder = decoder
         self.max_gap = max_gap
         self.expected = None
-        self.received = self.concealed = self.dropped = 0
+        self.received = self.lost = self.concealed = self.dropped = 0
 
     def feed(self, seq, payload):
         out = []
@@ -236,6 +237,7 @@ class Sequencer:
             if ahead >= 0x80000000:  # behind what we already played
                 self.dropped += 1
                 return out
+            self.lost += ahead
             if ahead <= self.max_gap:
                 for _ in range(ahead):
                     out.append(self.decoder.conceal())
@@ -246,8 +248,8 @@ class Sequencer:
         return [pcm for pcm in out if pcm]
 
     def summary(self):
-        return (f"{self.received} paquetes, {self.concealed} perdidos (ocultados), "
-                f"{self.dropped} tardíos")
+        return (f"{self.received} paquetes, {self.lost} perdidos "
+                f"({self.concealed} ocultados), {self.dropped} tardíos")
 
 
 # ---------------------------------------------------------------- protocol
@@ -462,6 +464,8 @@ def main():
                     help="auto: UDP por red (cae a TCP si UDP no pasa), TCP por USB")
     ap.add_argument("--bitrate", type=int, default=32, help="bitrate Opus en kbps (default 32)")
     args = ap.parse_args()
+    if not 6 <= args.bitrate <= 256:
+        ap.error("--bitrate debe estar entre 6 y 256 kbps")
     if args.transport == "udp" and not args.host:
         ap.error("--transport udp necesita --host (adb forward sólo lleva TCP)")
     opus = load_opus()
@@ -500,6 +504,7 @@ def main():
         log("Aviso: libopus no está instalada; se usará PCM sin compresión.")
     codec = args.codec if args.codec != "auto" else ("opus" if args.host and opus else "pcm")
     transport = args.transport if args.transport != "auto" else ("udp" if args.host else "tcp")
+    udp_off_until = 0.0  # after UDP failed in auto mode, use TCP until this time
 
     source = None
     last_launch = 0.0
@@ -519,7 +524,8 @@ def main():
                 forward(serial, args.port)
                 host = "127.0.0.1"
             try:
-                stream = connect(host, args.port, token, codec, transport, args.bitrate)
+                use = "tcp" if time.monotonic() < udp_off_until else transport
+                stream = connect(host, args.port, token, codec, use, args.bitrate)
             except AuthError as e:
                 log(f"{e}. Emparejá con --pair o revisá --token.")
                 time.sleep(5)
@@ -573,8 +579,8 @@ def main():
             if seqr.received:
                 log(f"Sesión: {seqr.summary()}")
             if reason == "no_udp" and args.transport == "auto":
-                log("No llega audio por UDP (¿firewall?); se usa TCP desde ahora.")
-                transport = "tcp"
+                log(f"No llega audio por UDP (¿firewall?); TCP por {UDP_RETRY} s y se reintenta UDP.")
+                udp_off_until = time.monotonic() + UDP_RETRY
             elif reason == "silent":
                 log("Se cortó el audio por UDP; reconectando...")
             if not stop:

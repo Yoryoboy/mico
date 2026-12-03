@@ -80,9 +80,10 @@ Options: `--serial` (several adb devices), `--port` (default 28200),
 `--transport auto|udp|tcp` (auto: UDP over the network, TCP over USB; `udp` needs `--host`),
 `--bitrate` (Opus kbps, default 32).
 
-If no UDP audio arrives (e.g. a firewall drops it), the bridge says so and switches to
-TCP for the rest of the run. Each session ends with a line like
-`Sesión: 775 paquetes, 0 perdidos (ocultados), 0 tardíos`.
+If no UDP audio arrives (e.g. a firewall drops it), the bridge says so, uses TCP and
+tries UDP again after 60 s. Each session ends with a line like
+`Sesión: 775 paquetes, 0 perdidos (0 ocultados), 0 tardíos`.
+The bridge speaks only protocol v2: update the app together with the bridge.
 The tablet encodes Opus with the platform encoder (Android 10+); older tablets fall
 back to PCM automatically.
 
