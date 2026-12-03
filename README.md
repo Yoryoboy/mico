@@ -82,6 +82,8 @@ desktop/mico-ctl.py --host my-tablet mute
 - The tablet gain is applied before the audio leaves it; the PipeWire source volume
   (`pactl set-source-volume mico ...`) still works on top of it.
 - Effects not offered by the tablet show as "no disponible en esta tablet".
+  An effect you never turned on keeps Android's default for the microphone; once you
+  switch it during a stream, the tablet follows your setting.
   Echo cancellation only removes what the tablet itself plays (e.g. Moonlight audio
   on its speaker).
 - Exit code 1 and a message on stderr on errors (bad value, tablet unreachable,
@@ -133,11 +135,14 @@ Control session, on the same port and with the same peer/token rules:
    - `GET`
    - `SET mute|ns|agc|aec 1|0|on|off|true|false|toggle`
    - `SET gain <dB>` (-30..30)
-   - `STEP gain <±dB>` (clamped to -30..30)
+   - `STEP gain <±dB>` (any integer, clamped to -30..30)
    - `QUIT` closes the session (also closed after 10 minutes idle).
 
 ## Security
 
 - Accepted peers: loopback, private LAN ranges, link-local, Tailscale. Public IPs are refused.
 - Network peers must present the pairing token (compared in constant time).
+- Loopback peers (USB via `adb forward`) need no token, for streaming or control. Any
+  app on the tablet can reach loopback too, but it could already ask for the token with
+  `MICO1 PAIR`, so requiring it there would add no protection.
 - On plain LAN, audio and token travel **unencrypted**. Tailscale encrypts the link (WireGuard).

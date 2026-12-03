@@ -44,6 +44,11 @@ class ControlsTest {
         assertEquals(-30, s.step("gain", Int.MIN_VALUE.toString()).gainDb)
         assertThrows(IllegalArgumentException::class.java) { s.step("ns", "1") }
         assertThrows(IllegalArgumentException::class.java) { s.step("gain", "x") }
+        assertThrows(IllegalArgumentException::class.java) { s.step("gain", "") }
+        // Beyond Int and Long: still clamped, as documented.
+        assertEquals(30, s.step("gain", "+99999999999").gainDb)
+        assertEquals(30, s.step("gain", "999999999999999999999999").gainDb)
+        assertEquals(-30, s.step("gain", "-999999999999999999999999").gainDb)
     }
 
     @Test fun badInputLeavesSettingsUnchanged() {

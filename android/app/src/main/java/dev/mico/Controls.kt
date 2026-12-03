@@ -58,9 +58,11 @@ data class MicSettings(
     /** Returns a copy with [key] changed by [delta]; only "gain" supports it, clamped to range. */
     fun step(key: String, delta: String): MicSettings {
         if (key != "gain") throw IllegalArgumentException("STEP solo admite gain")
-        val d = delta.removePrefix("+").toIntOrNull()
-            ?: throw IllegalArgumentException("paso inválido: $delta")
-        return copy(gainDb = (gainDb.toLong() + d).coerceIn(MIN_GAIN_DB.toLong(), MAX_GAIN_DB.toLong()).toInt())
+        val digits = delta.removePrefix("+")
+        if (!Regex("-?[0-9]+").matches(digits)) throw IllegalArgumentException("paso inválido: $delta")
+        // Any integer is accepted and clamped, however large (saturate past Long).
+        val d = digits.toLongOrNull() ?: if (digits.startsWith("-")) Long.MIN_VALUE / 2 else Long.MAX_VALUE / 2
+        return copy(gainDb = (gainDb + d).coerceIn(MIN_GAIN_DB.toLong(), MAX_GAIN_DB.toLong()).toInt())
     }
 
     /** Linear factor for 16-bit samples: 0 when muted. */
@@ -111,13 +113,19 @@ class Effects {
     private var agc: AudioEffect? = null
     private var aec: AudioEffect? = null
 
+    /**
+     * Binds the effects to a new recorder. Effects that are off in [s] keep the platform's
+     * default state: we only force them off once the user changes a setting live.
+     */
     @Synchronized
     fun attach(sessionId: Int, s: MicSettings) {
         release()
         if (available.ns) ns = create("ns") { NoiseSuppressor.create(sessionId) }
         if (available.agc) agc = create("agc") { AutomaticGainControl.create(sessionId) }
         if (available.aec) aec = create("aec") { AcousticEchoCanceler.create(sessionId) }
-        apply(s)
+        if (s.ns) enable(ns, true)
+        if (s.agc) enable(agc, true)
+        if (s.aec) enable(aec, true)
     }
 
     @Synchronized
@@ -153,8 +161,10 @@ object Controls {
         private set
     /** Effects of the recorder currently streaming, if any. */
     @Volatile var effects: Effects? = null
-    var onChange: (() -> Unit)? = null
+    @Volatile var onChange: (() -> Unit)? = null
 
+    /** Synchronized with [command] so a reload never overwrites a just-acknowledged change. */
+    @Synchronized
     fun load(ctx: Context) {
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         settings = MicSettings(

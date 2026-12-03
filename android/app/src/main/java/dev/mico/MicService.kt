@@ -164,28 +164,26 @@ class MicService : Service() {
             null
         } ?: return Hello.NONE
         s.soTimeout = 0
-        val parts = line.trim().split(" ")
-        if (parts.firstOrNull() != "MICO1") return Hello.NONE
-        val control = parts.getOrNull(1) == "CTRL"
-        val arg = parts.getOrNull(if (control) 2 else 1).orEmpty()
         val token = Token.get(this)
-        if (arg == "PAIR") {
-            if (loopback) {
+        return when (Protocol.hello(line, loopback) { Token.matches(token, it) }) {
+            Protocol.Hello.STREAM -> Hello.STREAM
+            Protocol.Hello.CONTROL -> Hello.CONTROL
+            Protocol.Hello.INVALID -> Hello.NONE
+            Protocol.Hello.PAIR -> {
                 try {
                     s.getOutputStream().apply { write("OK $token\n".toByteArray()); flush() }
                 } catch (_: IOException) {}
                 Log.i(TAG, "paired over USB")
+                Hello.NONE
             }
-            return Hello.NONE
+            Protocol.Hello.BAD_TOKEN -> {
+                Log.w(TAG, "bad token from $remote")
+                try {
+                    s.getOutputStream().apply { write("ERR token\n".toByteArray()); flush() }
+                } catch (_: IOException) {}
+                Hello.NONE
+            }
         }
-        if (!loopback && !Token.matches(token, arg)) {
-            Log.w(TAG, "bad token from $remote")
-            try {
-                s.getOutputStream().apply { write("ERR token\n".toByteArray()); flush() }
-            } catch (_: IOException) {}
-            return Hello.NONE
-        }
-        return if (control) Hello.CONTROL else Hello.STREAM
     }
 
     private fun startControl(s: Socket) {
@@ -226,18 +224,12 @@ class MicService : Service() {
             reply(Controls.line())
             while (running) {
                 val line = readLine(s, 128) ?: break
-                val p = line.trim().split(Regex("\\s+"))
-                when {
-                    p.size == 1 && p[0] == "GET" -> reply(Controls.line())
-                    p.size == 3 && (p[0] == "SET" || p[0] == "STEP") -> try {
-                        Controls.command(this, p[0], p[1], p[2])
-                        reply(Controls.line())
-                    } catch (e: IllegalArgumentException) {
-                        reply("ERR ${e.message}")
-                    }
-                    p.size == 1 && p[0] == "QUIT" -> break
-                    else -> reply("ERR comando inválido")
-                }
+                val answer = Protocol.control(
+                    line,
+                    { verb, key, value -> Controls.command(this, verb, key, value) },
+                    Controls::line,
+                ) ?: break
+                reply(answer)
             }
         } catch (e: IOException) {
             Log.i(TAG, "control client gone: ${e.message}")
