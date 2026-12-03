@@ -9,11 +9,13 @@ operable on the tablet itself, with a modern, light, animated UI. Worktree: `../
 - S2: "que pues moderno se vea bonito fácil de usar para que yo no tenga que recordarme esos comandos y yo lo puedo entonces todo manejar desde la misma tablet"
 - S3: "que tenga iconos, que tenga motion, que sea eficiente, que no pese Que sea moderno"
 - S4: The commands to cover from the app, as listed to the user: status, mute/unmute, gain (absolute -30..30 dB and ± steps), `ns`, `agc`, `aec` on/off; effects the tablet lacks show as unavailable ("no disponible en esta tablet").
+- S5: Noise suppression must audibly work on the tablet. User, on the in-app RNNoise option: "ah dale si, metelo entonces a ver que tal" (RNNoise built into Mico, toggled by the same "Supresión de ruido" switch).
 
 ## Tasks
 
 - T1 [S1-S4] Design directions in `design/app-control/` (gentle-design, HTML artboards) — route: worker — commit: see git log (docs(design))
 - T2 [S1-S4] Implement `design/app-control/04-mute-hero-plus.html` exactly in the Android app (landscape, portrait, one-third) — route: worker — commit: pending
+- T3 [S5] Integrate RNNoise (native, NDK) as the tablet's noise suppressor behind the ns switch — route: worker — commit: pending
 
 ## Log
 
@@ -28,3 +30,4 @@ operable on the tablet itself, with a modern, light, animated UI. Worktree: `../
 - L9: Evidence (parent): screenshot /tmp/mico-ui-2.png shows the hero's wave arcs clipped at top/bottom and at the outer edge, and the meter showing ~1 segment while the PC source measured RMS ~6500-10000. dumpsys media.audio_flinger: NS "Qualcomm Fluence" and AEC are attached to the recorder session and Enabled=y (flags: conn. mode preproc, hardware acceleration tunneled), but the input thread's source is AUDIO_SOURCE_MIC. PC-side RMS with ns on vs off: 7289/8246, 6642/6475, 8705/10038 — no consistent effect. Hypothesis: the Qualcomm HAL applies Fluence NS/AEC only on the VOICE_COMMUNICATION capture path.
 - L10: Fixes after L8/L9 (uncommitted): (1) waves: `ic_waves` viewport widened to x=-6..90 (04's arcs overflow the 60-unit viewBox up to x=85), drawn at 64/60 scale; each wave keeps a 64dp footprint with -38.4dp outer margin and `clipChildren=false` on the hero and its row. (2) meter: no code defect found; mapping (8000 → 18/24, 32767 → 24/24) and the Pcm.scale → LevelTap → MeterModel path pinned by JVM tests (RMS ~8000 tone at +1 dB lights 20/24). The screenshot's single cream segment equals a ~-46 dBFS peak (room noise), so that frame was likely quiet; needs a device re-check while talking. (3) NS/AEC: new `Capture.of` picks VOICE_COMMUNICATION when ns or aec is explicitly on and available, MIC otherwise (AGC alone stays MIC); `MicService.stream()` swaps the AudioRecord in place when the choice flips (same session, encoder, buffer; effects re-attached to the new session; MIC fallback logged if VOICE_COMMUNICATION fails at 48 kHz). README effects note updated.
 - L11: User listening test after ecb19fe: "Mira, en una misma grabación, grabé, le prendí el supresor de sonido, estaba todavía en la grabación, para ver el contraste entre ambos y nada, se sigue escuchando igual. O sea, no noto ninguna diferencia con lo del supresor de audio."
+- L12: User asked whether RNNoise is a separate app; told it lives inside Mico's APK (NDK native lib), needs the NDK on the PC (~1 GB) and adds a few hundred KB to the APK. User: "ah dale si, metelo entonces a ver que tal". Parent installs ndk;27.2.12479018 and cmake;3.22.1 via sdkmanager.
