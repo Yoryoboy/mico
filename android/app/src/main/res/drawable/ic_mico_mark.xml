@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Mico mark as used in the header of design/app-control/04-mute-hero-plus.html. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="40dp"
+    android:height="40dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <path android:fillColor="#B8733A" android:pathData="M24,238 A58,58 0 1,1 140,238 A58,58 0 1,1 24,238 Z" />
+    <path android:fillColor="#96562C" android:pathData="M55,238 A37,37 0 1,1 129,238 A37,37 0 1,1 55,238 Z" />
+    <path android:fillColor="#B8733A" android:pathData="M110,245 A140,148 0 1,1 390,245 A140,148 0 1,1 110,245 Z" />
+    <path android:fillColor="#F7DFC0" android:pathData="M132,228 A60,60 0 1,1 252,228 A60,60 0 1,1 132,228 Z M248,228 A60,60 0 1,1 368,228 A60,60 0 1,1 248,228 Z M160,318 A90,64 0 1,1 340,318 A90,64 0 1,1 160,318 Z" />
+    <path android:fillColor="#2A1810" android:pathData="M188,248 A16,16 0 1,1 220,248 A16,16 0 1,1 188,248 Z M280,248 A16,16 0 1,1 312,248 A16,16 0 1,1 280,248 Z" />
+    <path android:strokeColor="#B8733A" android:strokeWidth="8" android:strokeLineCap="round" android:pathData="M227,326 Q250,342 274,321" />
+    <path android:strokeColor="#16C2B4" android:strokeWidth="13" android:strokeLineCap="round" android:pathData="M407.08,201.47 A36,36 0 0,1 407.08,262.53" />
+    <path android:strokeColor="#16C2B4" android:strokeWidth="13" android:strokeLineCap="round" android:pathData="M421.91,177.72 A64,64 0 0,1 421.91,286.28" />
+    <path android:strokeColor="#16C2B4" android:strokeWidth="13" android:strokeLineCap="round" android:pathData="M436.75,153.98 A92,92 0 0,1 436.75,310.02" />
+</vector>

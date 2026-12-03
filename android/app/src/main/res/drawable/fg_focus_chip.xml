@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Keyboard focus ring (:focus-visible): 3dp cream outline, effect chips. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_focused="true">
+        <shape><corners android:radius="@dimen/chip_radius" /><stroke android:width="3dp" android:color="@color/focus" /></shape>
+    </item>
+</selector>

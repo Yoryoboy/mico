@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One-third / narrow window (< 600dp). Wider: values-w600dp (portrait), values-w1000dp (landscape). -->
+<resources>
+    <dimen name="mute_size">120dp</dimen>
+    <dimen name="mute_stroke">6dp</dimen>
+    <dimen name="mute_icon">56dp</dimen>
+    <dimen name="dial_size">224dp</dimen>
+    <!-- Room the dial leaves for the ± column beside it. -->
+    <dimen name="dial_reserve">70dp</dimen>
+    <dimen name="dial_readout">44sp</dimen>
+    <dimen name="dial_unit">14sp</dimen>
+    <dimen name="meter_gap">2dp</dimen>
+    <dimen name="mini_travel">14dp</dimen>
+    <dimen name="toast_text">14sp</dimen>
+    <dimen name="toast_pad_h">14dp</dimen>
+    <dimen name="toast_pad_v">10dp</dimen>
+    <dimen name="chip_radius">16dp</dimen>
+    <integer name="sheet_max_percent">100</integer>
+    <!-- How the "Conexión" sheet slides in: third | port | land -->
+    <string name="layout_mode" translatable="false">third</string>
+</resources>

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Palette of design/app-control/04-mute-hero-plus.html -->
+<resources>
+    <color name="bg">#0E141B</color>
+    <color name="surface">#1A2531</color>
+    <color name="surface_2">#223042</color>
+    <color name="line">#33465C</color>
+    <color name="text">#EEF2F6</color>
+    <color name="text_2">#A9B6C4</color>
+    <color name="off">#8C99A8</color>
+    <color name="teal">#16C2B4</color>
+    <color name="teal_ink">#04211E</color>
+    <color name="teal_soft">#2416C2B4</color>
+    <color name="cream">#F7DFC0</color>
+    <color name="danger">#FF6B5E</color>
+    <color name="danger_ink">#2B0B08</color>
+    <color name="warn">#F2B544</color>
+    <color name="warn_ink">#2A1C00</color>
+    <color name="warn_card">#3A2E12</color>
+    <color name="unlit">#2B3B4E</color>
+    <color name="focus">#F7DFC0</color>
+    <color name="scrim">#99040810</color>
+    <color name="mini_track">#3A4B60</color>
+    <color name="mini_thumb">#D5DDE6</color>
+    <color name="toast_ink">#1A2531</color>
+</resources>

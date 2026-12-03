@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Portrait tablet (any window 600..999dp wide): one column. -->
+<resources>
+    <dimen name="mute_size">300dp</dimen>
+    <dimen name="mute_stroke">8dp</dimen>
+    <dimen name="mute_icon">112dp</dimen>
+    <dimen name="dial_size">280dp</dimen>
+    <!-- Room the dial leaves for the ± column beside it. -->
+    <dimen name="dial_reserve">92dp</dimen>
+    <dimen name="dial_readout">64sp</dimen>
+    <dimen name="dial_unit">16sp</dimen>
+    <dimen name="meter_gap">3dp</dimen>
+    <dimen name="mini_travel">16dp</dimen>
+    <dimen name="toast_text">16sp</dimen>
+    <dimen name="toast_pad_h">20dp</dimen>
+    <dimen name="toast_pad_v">12dp</dimen>
+    <dimen name="chip_radius">20dp</dimen>
+    <integer name="sheet_max_percent">78</integer>
+    <string name="layout_mode" translatable="false">port</string>
+</resources>

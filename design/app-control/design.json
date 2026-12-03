@@ -1,0 +1,35 @@
+{
+  "title": "Mico: pantalla principal de la app",
+  "brief": "Main screen of the Mico Android app (Galaxy Tab S6 Lite, 1280×800 landscape plus portrait) to control the mic from the tablet: mute, gain -30..+30 dB (± steps, direct control, reset), noise suppression / AGC / AEC (unavailable effects shown as such), live updates from the PC, plus service start/stop, token, port, LAN/Tailscale IPs and battery exemption. Dark theme, icons, motion, buildable with plain Android Views + VectorDrawables, no libraries.",
+  "feature": "odd/tasks/app-ui.md",
+  "artboards": [
+    {
+      "file": "01-mute-hero.html",
+      "title": "Héroe de silencio",
+      "tradeoff": "One glance and one tap: a huge mute button with the logo's waves as the level meter, plus a gain dial and effect chips. It is the friendliest and most brand-forward option. The tradeoff: the dial is less precise than a slider (± and 0 dB make up for it), connection details and service start/stop sit behind a «Conexión» panel, and it is the hardest of the three to use from a narrow split-screen window.",
+      "width": 1280,
+      "height": 800
+    },
+    {
+      "file": "02-dashboard.html",
+      "title": "Tablero",
+      "tradeoff": "Everything is visible without opening anything: status with a segmented meter and a clipping lamp to tune the gain, a mute card, a gain slider with a scale, effect tiles that explain what each effect does, and connection details. Best for diagnosing problems and the most explicit. The tradeoff: denser and more cards, mute is less dominant, and in portrait it needs a short scroll to reach «Conexión».",
+      "width": 1280,
+      "height": 800
+    },
+    {
+      "file": "03-side-strip.html",
+      "title": "Franja de una mano",
+      "tradeoff": "Every control sits in a 380 dp strip at the edge, within thumb reach, and can switch sides. The same strip works alone in split-screen next to Moonlight, and in portrait it becomes a bottom dock. Fastest during play. The tradeoff: a vertical fader with a thin level bar instead of a big meter, smaller effect toggles, and in split-screen the connection details move to an overlay. It is also the most layouts to build (horizontal, split, portrait).",
+      "width": 1280,
+      "height": 800
+    },
+    {
+      "file": "04-mute-hero-plus.html",
+      "title": "Héroe de silencio+",
+      "tradeoff": "01 refined from user feedback (L4): almost no instruction text (icons, state and mini switches speak), plus 02's meter of the level sent with a held Saturación lamp that also turns the dial arc red, plus 03's one-third mode beside Moonlight. Keeps one glance + one tap and the brand waves; costs: the meter is a compact bar (no dB scale), effect on/off is shown by mini switch shape instead of words, connection details stay behind «Conexión», and there are three layouts to build (landscape, one-third, portrait).",
+      "width": 1280,
+      "height": 800
+    }
+  ]
+}
