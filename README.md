@@ -1,3 +1,5 @@
+<p align="center"><img src="branding/mico-icon.svg" width="128" alt="Mico logo"></p>
+
 # Mico
 
 Use an Android tablet's microphone as a regular audio input on Linux (PipeWire / KDE).
@@ -15,6 +17,9 @@ foreground service                         (USB via adb, LAN, or Tailscale)
   streams the microphone to one client; the mic is only opened while streaming.
 - `desktop/mico-bridge.py` — Python 3, no dependencies. Receives PCM and publishes it
   as a PipeWire `Audio/Source` node with `pw-cat`.
+- `branding/` — logo (a monkey whose ear is a sound wave). `generate.py` writes the
+  SVGs and the Android launcher/notification vector drawables from one geometry;
+  rerun it with `python3 branding/generate.py` after changing the logo.
 
 ## Build and install the app
 
