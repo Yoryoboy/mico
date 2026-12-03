@@ -43,6 +43,9 @@ import java.nio.ByteOrder
  *   The stream ends when the TCP socket closes or UDP keepalives stop for 5 s.
  * Protocol v1 (raw PCM after a 12-byte header) is still served for old bridges:
  *   client -> "MICO1 <token>\n"; "MICO1 PAIR\n" (loopback only) -> "OK <token>\n".
+ * Control session, same port and same peer/token rules (see [control]):
+ *   client -> "MICO1 CTRL <token>\n" (token optional on loopback); it does not
+ *   replace the streaming client.
  *
  * The microphone is only opened while a client is streaming.
  */
@@ -58,6 +61,8 @@ class MicService : Service() {
         private const val NOTIF_ID = 1
         private const val ALERT_CHANNEL_ID = "mico_alert"
         private const val ALERT_ID = 2
+        private const val MAX_CONTROL_CLIENTS = 4
+        private const val CONTROL_IDLE_MS = 10 * 60 * 1000
         private const val UDP_HELLO = "MICOU"
         private const val UDP_TIMEOUT_MS = 5000L
 
@@ -103,6 +108,15 @@ class MicService : Service() {
     private var worker: Thread? = null
     private var udpWorker: Thread? = null
     private var streamer: Thread? = null
+    private val controlClients = java.util.concurrent.atomic.AtomicInteger()
+    private val controlSockets = java.util.concurrent.ConcurrentHashMap.newKeySet<Socket>()
+
+    /** What a freshly accepted socket turned out to be. */
+    private sealed class Accepted {
+        object None : Accepted()
+        object Control : Accepted()
+        class Stream(val session: Session) : Accepted()
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -116,6 +130,7 @@ class MicService : Service() {
             return START_NOT_STICKY
         }
         getSystemService(NotificationManager::class.java).cancel(ALERT_ID)
+        Controls.load(this)
         if (worker == null) {
             running = true
             worker = Thread(::serveLoop, "mico-server").also { it.start() }
@@ -129,6 +144,7 @@ class MicService : Service() {
         foreground = false
         session?.close()
         closeQuietly(server)
+        controlSockets.forEach(::closeQuietly) // unblocks idle control sessions
         closeQuietly(udp)
         worker?.interrupt()
         worker = null
@@ -147,10 +163,10 @@ class MicService : Service() {
                 setStatus("Esperando a la PC (puerto $PORT)")
                 while (running) {
                     val s = try { ss.accept() } catch (e: IOException) { break }
-                    val sess = handshake(s)
-                    if (sess == null) {
-                        closeQuietly(s)
-                        continue
+                    val sess = when (val a = handshake(s)) {
+                        Accepted.None -> { closeQuietly(s); continue }
+                        Accepted.Control -> { startControl(s); continue }
+                        is Accepted.Stream -> a.session
                     }
                     // Replace the current client: on a network link a dead peer may
                     // take minutes to surface as a write error.
@@ -202,49 +218,95 @@ class MicService : Service() {
     }
 
     /**
-     * Reads the client hello and decides. Returns the session to stream, or null;
-     * pairing requests are answered here and return null.
+     * Reads the client hello and decides what the socket is for. Pairing requests are
+     * answered here and return [Accepted.None].
      */
-    private fun handshake(s: Socket): Session? {
+    private fun handshake(s: Socket): Accepted {
         val remote = s.inetAddress
         val loopback = remote.isLoopbackAddress && s.localAddress.isLoopbackAddress
         if (!loopback && !Net.isPrivateOrTailscale(remote)) {
             Log.w(TAG, "rejected public peer $remote")
-            return null
+            return Accepted.None
         }
         val line = try {
             s.soTimeout = 3000
             readLine(s, 128)
         } catch (e: IOException) {
             null
-        } ?: return null
+        } ?: return Accepted.None
         s.soTimeout = 0
-        val parts = line.trim().split(" ")
-        val version = parts.firstOrNull()
-        if (version != "MICO1" && version != "MICO2") return null
-        val arg = parts.getOrNull(1).orEmpty()
         val token = Token.get(this)
-        if (arg == "PAIR") {
-            if (loopback) {
+        return when (Protocol.hello(line, loopback) { Token.matches(token, it) }) {
+            Protocol.Hello.STREAM -> Accepted.Stream(Session(s, v2 = false, codec = "pcm", udp = false, kbps = 0))
+            Protocol.Hello.STREAM_V2 -> {
+                val spec = Protocol.streamSpec(line)!!
+                Accepted.Stream(Session(s, v2 = true, codec = spec.codec, udp = spec.udp, kbps = spec.kbps))
+            }
+            Protocol.Hello.CONTROL -> Accepted.Control
+            Protocol.Hello.INVALID -> Accepted.None
+            Protocol.Hello.PAIR -> {
                 reply(s, "OK $token\n")
                 Log.i(TAG, "paired over USB")
+                Accepted.None
             }
-            return null
+            Protocol.Hello.BAD_TOKEN -> {
+                Log.w(TAG, "bad token from $remote")
+                reply(s, "ERR token\n")
+                Accepted.None
+            }
+            Protocol.Hello.BAD_PROTO -> {
+                reply(s, "ERR proto\n")
+                Accepted.None
+            }
         }
-        if (!loopback && !Token.matches(token, arg)) {
-            Log.w(TAG, "bad token from $remote")
-            reply(s, "ERR token\n")
-            return null
+    }
+
+    private fun startControl(s: Socket) {
+        if (controlClients.incrementAndGet() > MAX_CONTROL_CLIENTS) {
+            controlClients.decrementAndGet()
+            reply(s, "ERR busy\n")
+            closeQuietly(s)
+            return
         }
-        if (version == "MICO1") return Session(s, v2 = false, codec = "pcm", udp = false, kbps = 0)
-        val codec = parts.getOrNull(2)
-        val transport = parts.getOrNull(3)
-        val kbps = parts.getOrNull(4)?.toIntOrNull() ?: 32
-        if (codec !in setOf("opus", "pcm") || transport !in setOf("udp", "tcp")) {
-            reply(s, "ERR proto\n")
-            return null
+        controlSockets += s
+        Thread({
+            try {
+                control(s)
+            } finally {
+                controlSockets -= s
+                closeQuietly(s)
+                controlClients.decrementAndGet()
+            }
+        }, "mico-control-session").start()
+    }
+
+    /**
+     * Control session: line-based, one reply line per request.
+     *   server -> "STATE mute=0 gain=0 ns=0 agc=0 aec=0 has_ns=1 has_agc=1 has_aec=1" on connect
+     *   client -> "GET"                 -> STATE line
+     *   client -> "SET <key> <value>"   mute|ns|agc|aec 1/0/on/off/toggle, gain -30..30 (dB)
+     *   client -> "STEP gain <delta>"   relative gain in dB, clamped
+     *   server -> STATE line on success, "ERR <reason>" otherwise
+     */
+    private fun control(s: Socket) {
+        Log.i(TAG, "control client ${s.inetAddress}")
+        try {
+            s.soTimeout = CONTROL_IDLE_MS
+            val out = s.getOutputStream()
+            fun send(line: String) { out.write("$line\n".toByteArray()); out.flush() }
+            send(Controls.line())
+            while (running) {
+                val line = readLine(s, 128) ?: break
+                val answer = Protocol.control(
+                    line,
+                    { verb, key, value -> Controls.command(this, verb, key, value) },
+                    Controls::line,
+                ) ?: break
+                send(answer)
+            }
+        } catch (e: IOException) {
+            Log.i(TAG, "control client gone: ${e.message}")
         }
-        return Session(s, v2 = true, codec = codec!!, udp = transport == "udp", kbps = kbps.coerceIn(6, 256))
     }
 
     private fun reply(s: Socket, text: String) {
@@ -309,6 +371,9 @@ class MicService : Service() {
             rec.release()
             return
         }
+        val effects = Effects().also { it.attach(rec.audioSessionId, Controls.settings, Controls.explicitEffects) }
+        Controls.effects = effects
+        effects.apply(Controls.settings, Controls.explicitEffects) // a SET may have landed before publishing
         // Wi-Fi power saving batches packets (tens to hundreds of ms); keep the radio awake.
         val wifiLock = if (sess.loopback) null else wifiLock()
         val streaming = "Transmitiendo a la PC" +
@@ -372,6 +437,7 @@ class MicService : Service() {
                     break
                 }
                 if (n > 0) {
+                    Pcm.scale(buf, n, Controls.settings.factor())
                     if (encoder != null) encoder.encode(buf, n, emit) else emit(buf, n)
                 }
                 if (sess.udp) {
@@ -401,6 +467,8 @@ class MicService : Service() {
             // reclaimed the codec); end this session instead of crashing the app.
             Log.w(TAG, "stream failed", e)
         } finally {
+            if (Controls.effects === effects) Controls.effects = null
+            effects.release()
             try { rec.stop() } catch (_: Exception) {}
             rec.release()
             encoder?.close()

@@ -25,6 +25,8 @@ TCP retransmissions piling up delay. Over USB it stays lossless PCM over TCP.
 - `branding/` — logo (a monkey whose ear is a sound wave). `generate.py` writes the
   SVGs and the Android launcher/notification vector drawables from one geometry;
   rerun it with `python3 branding/generate.py` after changing the logo.
+- `desktop/mico-ctl.py` — controls the tablet microphone from the PC (mute, gain,
+  Android noise suppression / automatic gain control / echo cancellation).
 
 ## Build and install the app
 
@@ -61,6 +63,40 @@ When the app is not reachable (killed, tablet rebooted) the bridge opens it thro
 every 30 s, over USB or adb over Wi-Fi (`adb tcpip 5555` once, then
 `adb connect <tablet-ip>:5555`). With `--host`, the adb device matching that host is used.
 
+## Control the tablet from the PC
+
+`mico-ctl.py` opens its own control connection (USB by default, `--host` for
+LAN/Tailscale with the same token), so the audio stream keeps running:
+
+```sh
+desktop/mico-ctl.py                 # show the current state
+desktop/mico-ctl.py mute            # silence the mic on the tablet: no audio leaves it
+desktop/mico-ctl.py unmute
+desktop/mico-ctl.py toggle-mute     # handy for a KDE global shortcut
+desktop/mico-ctl.py gain 6          # tablet gain in dB, -30..30
+desktop/mico-ctl.py gain +3         # relative (+N / -N), clamped to the range
+desktop/mico-ctl.py gain =-6        # absolute negative value
+desktop/mico-ctl.py ns on           # Android noise suppression     (on|off|toggle)
+desktop/mico-ctl.py agc on          # Android automatic gain control
+desktop/mico-ctl.py aec on          # Android acoustic echo cancellation
+desktop/mico-ctl.py --host my-tablet mute
+```
+
+- Settings persist on the tablet (they survive reconnects and restarts) and the app
+  screen shows them.
+- The tablet gain is applied before the audio leaves it; the PipeWire source volume
+  (`pactl set-source-volume mico ...`) still works on top of it.
+- Effects not offered by the tablet show as "no disponible en esta tablet".
+  An effect you never set keeps Android's default for the microphone; once you set it
+  (on or off), the tablet follows your setting on every stream.
+  Echo cancellation only removes what the tablet itself plays (e.g. Moonlight audio
+  on its speaker).
+- Exit code 1 and a message on stderr on errors (bad value, tablet unreachable,
+  rejected token, app too old).
+- Update the tablet app first: an app without control support takes the control
+  request for an audio client, so over USB it briefly cuts the bridge's audio (the bridge
+  reconnects) and over the network it answers with a token error.
+
 ## Running in the background
 
 The app streams while another app (e.g. Moonlight for Sunshine) is in front: it runs as
@@ -87,6 +123,14 @@ The bridge speaks only protocol v2: update the app together with the bridge.
 The tablet encodes Opus with the platform encoder (Android 10+); older tablets fall
 back to PCM automatically.
 
+## Tests
+
+```sh
+python3 -m unittest discover -s desktop
+python3 -m unittest discover -s desktop/tests
+cd android && JAVA_HOME=/usr/lib/jvm/java-21-openjdk ./gradlew testDebugUnitTest
+```
+
 ## Protocol (v2)
 
 TCP and UDP both use port 28200 on the tablet. The TCP connection is the control
@@ -111,10 +155,28 @@ channel and lives as long as the session.
 Protocol v1 (`MICO1 <token>\n`, then a 12-byte header and raw PCM over TCP) is still
 served for older bridges.
 
+Control session, on the same port and with the same peer/token rules:
+
+1. Client sends `MICO1 CTRL <token>\n` (token `-` over loopback). It does not replace
+   the streaming client. At most 4 control sessions; extra ones get `ERR busy`.
+2. Server replies with the state line:
+   `STATE mute=0 gain=0 ns=0 agc=0 aec=0 has_ns=1 has_agc=1 has_aec=1`
+   (`has_*`: whether the tablet offers that Android effect).
+3. Requests, one line each, answered with the new `STATE` line or `ERR <reason>`
+   (settings unchanged on error):
+   - `GET`
+   - `SET mute|ns|agc|aec 1|0|on|off|true|false|toggle`
+   - `SET gain <dB>` (-30..30)
+   - `STEP gain <±dB>` (any integer, clamped to -30..30)
+   - `QUIT` closes the session (also closed after 10 minutes idle).
+
 ## Security
 
 - Accepted peers: loopback, private LAN ranges, link-local, Tailscale. Public IPs are refused.
 - Network peers must present the pairing token (compared in constant time).
+- Loopback peers (USB via `adb forward`) need no token, for streaming or control. Any
+  app on the tablet can reach loopback too, but it could already ask for the token with
+  `MICO1 PAIR`, so requiring it there would add no protection.
 - UDP audio goes only to the IP of the authenticated TCP client, and only after a
   keepalive carrying that session's random id.
 - On plain LAN, audio and token travel **unencrypted**. Tailscale encrypts the link (WireGuard).

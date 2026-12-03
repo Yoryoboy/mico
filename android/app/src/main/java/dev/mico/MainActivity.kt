@@ -31,6 +31,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         autostart = intent?.getBooleanExtra("autostart", false) == true
+        Controls.load(this)
 
         val pad = (24 * resources.displayMetrics.density).toInt()
         statusView = TextView(this).apply { textSize = 18f; gravity = Gravity.CENTER }
@@ -71,11 +72,13 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         MicService.onStatus = { s -> runOnUiThread { render(s) } }
+        Controls.onChange = { runOnUiThread { render(MicService.status) } }
         render(MicService.status)
     }
 
     override fun onPause() {
         MicService.onStatus = null
+        Controls.onChange = null
         super.onPause()
     }
 
@@ -93,7 +96,7 @@ class MainActivity : Activity() {
         statusView.text = s
         batteryButton.visibility = if (batteryExempt()) View.GONE else View.VISIBLE
         val addrs = Net.addresses().joinToString("\n") { (kind, ip) -> "$kind: $ip" }
-        infoView.text = "Token: ${Token.get(this)}\nPuerto: ${MicService.PORT}\n$addrs"
+        infoView.text = "${Controls.summary()}\n\nToken: ${Token.get(this)}\nPuerto: ${MicService.PORT}\n$addrs"
         toggle.text = if (MicService.running) "Detener" else "Iniciar"
     }
 
