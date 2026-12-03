@@ -37,7 +37,29 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
 Open **Mico** on the tablet once and grant microphone and notification permissions.
-The screen shows the pairing token, the port, and the tablet's LAN/Tailscale IPs.
+
+## The app screen
+
+Everything can be controlled from the tablet itself (dark theme, plain Android views,
+no libraries):
+
+- **Mute**: the big round button. While muted the button turns red, nothing leaves the
+  tablet, and the level meter shows the mic input in grey (with a warning if you talk).
+- **Gain**: drag the dial (-30..+30 dB), use **+** / **−** for 1 dB steps, or **0 dB**
+  to reset. TalkBack and a keyboard can adjust it too (arrows, Page Up/Down, Home/End).
+- **Effects**: noise suppression, automatic gain control and echo cancellation. An
+  effect never set shows **Según Android**; one the tablet lacks shows **No disponible**.
+- **Level meter and saturation**: 24 segments with the level actually sent to the PC
+  (after the gain), a peak marker, and a **Saturación** lamp (the dial arc turns red too)
+  that stays on 1.5 s after the last clipped sample.
+- **Conexión**: start/stop the service, the battery exemption (only when missing), the
+  pairing token (with Copiar), the port, and the LAN/Tailscale IPs.
+- **One-third mode**: in split screen next to another app (e.g. Moonlight) a narrow
+  window gets a compact layout; landscape and portrait have their own.
+
+The PC commands (`mico-ctl.py`) still work; a change made from the PC shows up live on
+the screen with a short notice ("Desde la PC: …"). Animations follow the system
+"remove animations" setting.
 
 ## Run the bridge
 
@@ -83,7 +105,7 @@ desktop/mico-ctl.py --host my-tablet mute
 ```
 
 - Settings persist on the tablet (they survive reconnects and restarts) and the app
-  screen shows them.
+  screen shows them live; the same settings can be changed from the app.
 - The tablet gain is applied before the audio leaves it; the PipeWire source volume
   (`pactl set-source-volume mico ...`) still works on top of it.
 - Effects not offered by the tablet show as "no disponible en esta tablet".
@@ -102,7 +124,7 @@ desktop/mico-ctl.py --host my-tablet mute
 The app streams while another app (e.g. Moonlight for Sunshine) is in front: it runs as
 a microphone foreground service (persistent notification).
 
-- Tap **Permitir uso en segundo plano (batería)** in the app once, or run
+- Tap **Permitir uso en segundo plano** in the app's **Conexión** panel once, or run
   `adb shell dumpsys deviceidle whitelist +dev.mico`.
 - If Android silences the mic (another app took it) the notification says so.
 - If Android refuses to restart the service without the app on screen, a

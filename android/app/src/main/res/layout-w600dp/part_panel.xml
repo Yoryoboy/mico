@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- section.panel: GANANCIA dial with ± and 0 dB, then the three Android effects -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/panel"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/bg_panel"
+    android:orientation="vertical"
+    android:paddingStart="26dp"
+    android:paddingTop="22dp"
+    android:paddingEnd="26dp"
+    android:paddingBottom="22dp">
+
+    <TextView
+        android:id="@+id/gain_title"
+        style="@style/Mico.PanelTitle"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:importantForAccessibility="no"
+        android:text="@string/gain" />
+
+    <LinearLayout
+        android:id="@+id/gain_row"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="14dp"
+        android:layout_weight="1"
+        android:gravity="center"
+        android:orientation="horizontal">
+
+        <dev.mico.GainDial
+            android:id="@+id/dial"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:contentDescription="@string/gain"
+            android:focusable="true" />
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="28dp"
+            android:gravity="center_horizontal"
+            android:orientation="vertical">
+
+            <ImageButton
+                android:id="@+id/plus"
+                style="@style/Mico.Round"
+                android:layout_width="64dp"
+                android:layout_height="64dp"
+                android:contentDescription="@string/gain_up"
+                android:padding="18dp"
+                android:src="@drawable/ic_plus" />
+
+            <Button
+                android:id="@+id/reset"
+                style="@style/Mico.Btn.Reset"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="12dp"
+                android:layout_marginBottom="12dp"
+                android:contentDescription="@string/gain_reset_label"
+                android:text="@string/gain_reset" />
+
+            <ImageButton
+                android:id="@+id/minus"
+                style="@style/Mico.Round"
+                android:layout_width="64dp"
+                android:layout_height="64dp"
+                android:contentDescription="@string/gain_down"
+                android:padding="18dp"
+                android:src="@drawable/ic_minus" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/fx"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="14dp"
+        android:baselineAligned="false"
+        android:contentDescription="@string/fx_group"
+        android:orientation="horizontal">
+
+        <include
+            android:id="@+id/fx_ns"
+            layout="@layout/part_chip"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1" />
+
+        <include
+            android:id="@+id/fx_agc"
+            layout="@layout/part_chip"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginStart="12dp"
+            android:layout_weight="1" />
+
+        <include
+            android:id="@+id/fx_aec"
+            layout="@layout/part_chip"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginStart="12dp"
+            android:layout_weight="1" />
+    </LinearLayout>
+</LinearLayout>

@@ -71,6 +71,11 @@ class MicService : Service() {
         @Volatile var running = false
             private set
         var onStatus: ((String) -> Unit)? = null
+        /**
+         * Level of each captured chunk for the tablet's meter: what is sent (after gain),
+         * or the mic input while muted. The UI takes it only while visible.
+         */
+        val level = LevelTap()
 
         fun start(ctx: Context) {
             val i = Intent(ctx, MicService::class.java)
@@ -437,7 +442,14 @@ class MicService : Service() {
                     break
                 }
                 if (n > 0) {
-                    Pcm.scale(buf, n, Controls.settings.factor())
+                    val settings = Controls.settings
+                    if (settings.mute) {
+                        // The meter shows the input in grey while muted; never a clip.
+                        level.publish(Pcm.peak(Pcm.level(buf, n)))
+                        Pcm.scale(buf, n, 0f)
+                    } else {
+                        level.publish(Pcm.scale(buf, n, settings.factor()))
+                    }
                     if (encoder != null) encoder.encode(buf, n, emit) else emit(buf, n)
                 }
                 if (sess.udp) {

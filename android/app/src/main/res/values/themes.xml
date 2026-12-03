@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Mico" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:colorBackground">@color/bg</item>
+        <item name="android:statusBarColor">@color/bg</item>
+        <item name="android:navigationBarColor">@color/bg</item>
+        <item name="android:colorAccent">@color/teal</item>
+        <item name="android:colorPrimary">@color/surface</item>
+        <item name="android:textColorPrimary">@color/text</item>
+        <item name="android:textColorSecondary">@color/text_2</item>
+    </style>
+
+    <!-- Root of the Mico.* widget styles below. -->
+    <style name="Mico" />
+
+    <!-- .btn: 48dp pill, 16sp semibold -->
+    <style name="Mico.Btn" parent="android:Widget.Material.Button.Borderless">
+        <item name="android:background">@drawable/bg_btn</item>
+        <item name="android:foreground">@drawable/fg_focus_pill</item>
+        <item name="android:stateListAnimator">@null</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:paddingStart">18dp</item>
+        <item name="android:paddingEnd">18dp</item>
+        <item name="android:paddingTop">0dp</item>
+        <item name="android:paddingBottom">0dp</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textColor">@color/text</item>
+        <item name="android:drawablePadding">8dp</item>
+        <item name="android:drawableTint">@color/text</item>
+        <item name="android:gravity">center</item>
+        <item name="android:singleLine">true</item>
+    </style>
+    <style name="Mico.Btn.Primary">
+        <item name="android:background">@drawable/bg_btn_primary</item>
+        <item name="android:textColor">@color/teal_ink</item>
+        <item name="android:drawableTint">@color/teal_ink</item>
+    </style>
+    <style name="Mico.Btn.Warn">
+        <item name="android:background">@drawable/bg_btn_warn</item>
+        <item name="android:textColor">@color/warn_ink</item>
+        <item name="android:singleLine">false</item>
+    </style>
+    <!-- .reset: "0 dB" pill -->
+    <style name="Mico.Btn.Reset">
+        <item name="android:background">@drawable/bg_reset</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:minWidth">64dp</item>
+        <item name="android:paddingStart">10dp</item>
+        <item name="android:paddingEnd">10dp</item>
+    </style>
+    <!-- .round: circular icon button -->
+    <style name="Mico.Round">
+        <item name="android:background">@drawable/bg_round</item>
+        <item name="android:foreground">@drawable/fg_focus_oval</item>
+        <item name="android:scaleType">fitCenter</item>
+        <item name="android:tint">@color/text</item>
+    </style>
+    <!-- .icon-btn: 48dp, transparent -->
+    <style name="Mico.IconBtn">
+        <item name="android:layout_width">48dp</item>
+        <item name="android:layout_height">48dp</item>
+        <item name="android:background">@null</item>
+        <item name="android:foreground">@drawable/fg_focus_oval</item>
+        <item name="android:padding">12dp</item>
+        <item name="android:tint">@color/text</item>
+    </style>
+    <!-- .panel h2 -->
+    <style name="Mico.PanelTitle">
+        <item name="android:textSize">15sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:letterSpacing">0.04</item>
+        <item name="android:textAllCaps">true</item>
+        <item name="android:textColor">@color/text_2</item>
+    </style>
+    <!-- .sec h3 -->
+    <style name="Mico.SectionTitle" parent="Mico.PanelTitle">
+        <item name="android:textSize">14sp</item>
+        <item name="android:layout_marginBottom">6dp</item>
+    </style>
+    <!-- .row .k / .row .v -->
+    <style name="Mico.Label">
+        <item name="android:textSize">15sp</item>
+        <item name="android:textColor">@color/text_2</item>
+    </style>
+    <style name="Mico.Value">
+        <item name="android:textSize">17sp</item>
+        <item name="android:textColor">@color/text</item>
+    </style>
+    <!-- .row: 48dp min, 12dp gap -->
+    <style name="Mico.Row">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:minHeight">48dp</item>
+        <item name="android:orientation">horizontal</item>
+        <item name="android:gravity">center_vertical</item>
+    </style>
+    <style name="Mico.RowIcon">
+        <item name="android:layout_width">24dp</item>
+        <item name="android:layout_height">24dp</item>
+        <item name="android:layout_marginEnd">12dp</item>
+        <item name="android:tint">@color/text</item>
+        <item name="android:importantForAccessibility">no</item>
+    </style>
+    <style name="Mico.Section">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:orientation">vertical</item>
+        <item name="android:paddingTop">14dp</item>
+        <item name="android:paddingBottom">14dp</item>
+    </style>
+    <style name="Mico.Divider">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">1dp</item>
+        <item name="android:background">@color/line</item>
+    </style>
+</resources>

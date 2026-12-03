@@ -80,18 +80,70 @@ data class MicSettings(
 }
 
 object Pcm {
-    /** Scales little-endian s16 samples in place, clipping to the 16-bit range. */
-    fun scale(buf: ByteArray, len: Int, factor: Float) {
-        if (factor == 1f) return
+    /** Flag in a level result: a sample hit the 16-bit limit. */
+    const val CLIP = 1 shl 16
+    private const val PEAK_MASK = CLIP - 1
+
+    /**
+     * Scales little-endian s16 samples in place, clipping to the 16-bit range.
+     * Returns the level of the result: peak (0..32768, see [peak]) plus [CLIP] if any
+     * sample sits at the limit (see [clipped]). Allocation-free.
+     */
+    fun scale(buf: ByteArray, len: Int, factor: Float): Int {
+        if (factor == 1f) return level(buf, len)
+        var peak = 0
+        var clip = false
         var i = 0
         while (i + 1 < len) {
             val s = (buf[i].toInt() and 0xff) or (buf[i + 1].toInt() shl 8)
             val v = (s * factor).roundToInt().coerceIn(-32768, 32767)
             buf[i] = v.toByte()
             buf[i + 1] = (v shr 8).toByte()
+            val a = if (v < 0) -v else v
+            if (a > peak) peak = a
+            if (v == 32767 || v == -32768) clip = true
             i += 2
         }
+        return if (clip) peak or CLIP else peak
     }
+
+    /** Level of little-endian s16 samples without changing them (same result as [scale]). */
+    fun level(buf: ByteArray, len: Int): Int {
+        var peak = 0
+        var clip = false
+        var i = 0
+        while (i + 1 < len) {
+            val v = (buf[i].toInt() and 0xff) or (buf[i + 1].toInt() shl 8)
+            val a = if (v < 0) -v else v
+            if (a > peak) peak = a
+            if (v == 32767 || v == -32768) clip = true
+            i += 2
+        }
+        return if (clip) peak or CLIP else peak
+    }
+
+    fun peak(level: Int): Int = level and PEAK_MASK
+    fun clipped(level: Int): Boolean = level and CLIP != 0
+}
+
+/**
+ * Hands the capture level to the UI: the audio thread [publish]es one level per chunk,
+ * the UI [take]s the highest peak (and any clip) since its last look. Lock- and
+ * allocation-free.
+ */
+class LevelTap {
+    private val acc = java.util.concurrent.atomic.AtomicInteger()
+
+    fun publish(level: Int) {
+        while (true) {
+            val old = acc.get()
+            val peak = maxOf(Pcm.peak(old), Pcm.peak(level))
+            val new = peak or ((old or level) and Pcm.CLIP)
+            if (new == old || acc.compareAndSet(old, new)) return
+        }
+    }
+
+    fun take(): Int = acc.getAndSet(0)
 }
 
 /**
@@ -187,21 +239,31 @@ object Controls {
      * the result. Throws IllegalArgumentException on bad input, leaving settings unchanged.
      */
     @Synchronized
-    fun command(ctx: Context, verb: String, key: String, value: String): MicSettings {
+    fun command(ctx: Context, verb: String, key: String, value: String): MicSettings =
+        command(ctx, verb, key, value, persist = true)
+
+    /**
+     * Same as [command]; with [persist] false the change applies live but is not written
+     * (the tablet's gain dial while dragging, committed with a persisted call on release).
+     */
+    @Synchronized
+    fun command(ctx: Context, verb: String, key: String, value: String, persist: Boolean): MicSettings {
         val s = when (verb) {
             "SET" -> settings.with(key, value)
             "STEP" -> settings.step(key, value)
             else -> throw IllegalArgumentException("comando desconocido: $verb")
         }
         val explicit = if (verb == "SET" && key in MicSettings.EFFECT_KEYS) explicitEffects + key else explicitEffects
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putStringSet("fx_explicit", explicit)
-            .putBoolean("mute", s.mute)
-            .putInt("gain_db", s.gainDb)
-            .putBoolean("ns", s.ns)
-            .putBoolean("agc", s.agc)
-            .putBoolean("aec", s.aec)
-            .apply()
+        if (persist) {
+            ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putStringSet("fx_explicit", explicit)
+                .putBoolean("mute", s.mute)
+                .putInt("gain_db", s.gainDb)
+                .putBoolean("ns", s.ns)
+                .putBoolean("agc", s.agc)
+                .putBoolean("aec", s.aec)
+                .apply()
+        }
         settings = s
         explicitEffects = explicit
         effects?.apply(s, explicit)

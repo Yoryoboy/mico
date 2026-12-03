@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Mico</string>
+    <string name="start">Iniciar</string>
+    <string name="stop">Detener</string>
+    <string name="connection">Conexión</string>
+    <string name="connection_missing_battery">Conexión, falta permitir uso en segundo plano</string>
+    <string name="badge" translatable="false">!</string>
+    <string name="hero_open">Micrófono abierto</string>
+    <string name="hero_muted">Silenciado</string>
+    <string name="mute">Silenciar micrófono</string>
+    <string name="hero_group">Silencio y nivel</string>
+    <string name="meter">Nivel que se envía a la PC</string>
+    <string name="clip">Saturación</string>
+    <string name="clip_announce">Saturación: bajá la ganancia</string>
+    <string name="speaking_muted">Estás hablando con el micrófono silenciado</string>
+    <string name="gain">Ganancia</string>
+    <string name="db" translatable="false">dB</string>
+    <string name="gain_up">Subir 1 dB</string>
+    <string name="gain_down">Bajar 1 dB</string>
+    <string name="gain_reset">0 dB</string>
+    <string name="gain_reset_label">Ganancia a 0 dB</string>
+    <string name="fx_group">Efectos de Android</string>
+    <string name="fx_ns">Supresión de ruido</string>
+    <string name="fx_agc">Ganancia automática</string>
+    <string name="fx_aec">Cancelación de eco</string>
+    <string name="fx_unavailable">No disponible</string>
+    <string name="fx_unavailable_long">No disponible en esta tablet</string>
+    <string name="fx_android">Según Android</string>
+    <string name="pc_prefix">Desde la PC: %1$s</string>
+    <string name="pc_muted">micrófono silenciado</string>
+    <string name="pc_open">micrófono abierto</string>
+    <string name="pc_gain">%1$s dB</string>
+    <string name="pc_fx_on">%1$s activada</string>
+    <string name="pc_fx_off">%1$s desactivada</string>
+    <string name="pc_ns">supresión de ruido</string>
+    <string name="pc_agc">ganancia automática</string>
+    <string name="pc_aec">cancelación de eco</string>
+    <string name="pc_separator" translatable="false">" · "</string>
+    <string name="token_copied">Token copiado</string>
+    <string name="close">Cerrar</string>
+    <string name="battery_warning">Android puede cortar Mico en segundo plano</string>
+    <string name="battery_allow">Permitir uso en segundo plano</string>
+    <string name="service">Servicio</string>
+    <string name="service_active">Activo</string>
+    <string name="service_stopped">Detenido</string>
+    <string name="service_port">Puerto %1$d</string>
+    <string name="pairing">Emparejamiento</string>
+    <string name="token">Token</string>
+    <string name="copy">Copiar</string>
+    <string name="port">Puerto</string>
+    <string name="addresses">Direcciones</string>
+    <string name="addr_lan">Red local</string>
+    <string name="addr_tailscale" translatable="false">Tailscale</string>
+    <string name="addr_usb" translatable="false">USB</string>
+    <string name="addr_adb" translatable="false">adb</string>
+    <string name="need_mic_permission">Mico necesita permiso de micrófono</string>
+</resources>

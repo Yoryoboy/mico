@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Landscape tablet (window >= 1000dp wide): hero and gain side by side. -->
+<resources>
+    <dimen name="mute_size">272dp</dimen>
+    <dimen name="dial_size">300dp</dimen>
+    <integer name="sheet_max_percent">100</integer>
+    <string name="layout_mode" translatable="false">land</string>
+</resources>

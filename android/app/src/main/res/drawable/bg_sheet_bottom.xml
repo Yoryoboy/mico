@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- .sheet in portrait: bottom sheet with 28dp top corners and a 1dp top border. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item><shape><corners android:topLeftRadius="28dp" android:topRightRadius="28dp" /><solid android:color="@color/line" /></shape></item>
+    <item android:top="1dp"><shape><corners android:topLeftRadius="28dp" android:topRightRadius="28dp" /><solid android:color="@color/surface" /></shape></item>
+</layer-list>
