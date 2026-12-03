@@ -85,7 +85,9 @@ class RnNoise private constructor(private var handle: Long) : Denoiser {
             val bytes = model ?: return null
             val h = nativeCreateWithModel(bytes)
             if (h == 0L) {
+                // A readable but unusable model stays unusable: report ns as unavailable.
                 Log.w(TAG, "RNNoise could not load its model: noise suppression is off")
+                model = null
                 return null
             }
             return RnNoise(h)
