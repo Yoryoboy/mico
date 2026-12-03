@@ -81,10 +81,22 @@ class SequencerTest(unittest.TestCase):
         self.assertEqual((seqr.lost, seqr.concealed), (98, 0))  # still counted as lost
         self.assertEqual(seqr.summary(), "3 paquetes, 98 perdidos (0 ocultados), 0 tardíos")
 
+    def test_late_after_resync_dropped(self):
+        seqr = bridge.Sequencer(FakeDecoder(), max_gap=5)
+        outs = [seqr.feed(s, bytes([s])) for s in (0, 2, 1, 9, 3, 10)]
+        self.assertEqual(outs, [[b"D\x00"], [b"C", b"D\x02"], [], [b"D\x09"], [], [b"D\x0a"]])
+        self.assertEqual((seqr.dropped, seqr.lost), (2, 7))
+
     def test_sequence_wraps_around(self):
         seqr = bridge.Sequencer(FakeDecoder())
         self.assertEqual(len(self.feed(seqr, 0xFFFFFFFF, 0, 1)), 3)
         self.assertEqual(seqr.dropped, 0)
+
+
+class FramingTest(unittest.TestCase):
+    def test_kotlin_le_framing_negative_seq(self):
+        # Kotlin writes seq as a signed Int; past 2^31 it is negative on the wire.
+        self.assertEqual(bridge.TCP_FRAME.unpack(struct.pack("<hi", 84, -2)), (84, 0xFFFFFFFE))
 
 
 class PcmDecoderTest(unittest.TestCase):

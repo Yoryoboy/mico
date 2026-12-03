@@ -46,15 +46,23 @@ class OpusEncoder(rate: Int, channels: Int, bitrate: Int) : AutoCloseable {
     }
 
     fun encode(pcm: ByteArray, len: Int, emit: (ByteArray, Int) -> Unit) {
-        val idx = codec.dequeueInputBuffer(20_000)
-        if (idx >= 0) {
-            val buf = codec.getInputBuffer(idx)!!
+        var off = 0
+        // Input buffers may be smaller than the chunk: queue it in pieces.
+        while (off < len) {
+            val idx = codec.dequeueInputBuffer(20_000)
+            if (idx < 0) break // encoder is behind: drop the rest rather than add latency
+            val buf = codec.getInputBuffer(idx)
+            if (buf == null) {
+                codec.queueInputBuffer(idx, 0, 0, ptsUs, 0)
+                break
+            }
             buf.clear()
-            val n = minOf(len, buf.remaining())
-            buf.put(pcm, 0, n)
+            val n = minOf(len - off, buf.remaining())
+            buf.put(pcm, off, n)
             codec.queueInputBuffer(idx, 0, n, ptsUs, 0)
             ptsUs += n * 1_000_000L / bytesPerSecond
-        } // else the encoder is behind: drop this chunk rather than add latency
+            off += n
+        }
         drain(emit)
     }
 
@@ -64,11 +72,13 @@ class OpusEncoder(rate: Int, channels: Int, bitrate: Int) : AutoCloseable {
             if (idx == MediaCodec.INFO_TRY_AGAIN_LATER) return
             if (idx < 0) continue // output format changed
             if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0 && info.size > 0) {
-                val buf = codec.getOutputBuffer(idx)!!
-                buf.position(info.offset)
-                val n = minOf(info.size, packet.size)
-                buf.get(packet, 0, n)
-                emit(packet, n)
+                val buf = codec.getOutputBuffer(idx)
+                if (buf != null) {
+                    buf.position(info.offset)
+                    val n = minOf(info.size, packet.size)
+                    buf.get(packet, 0, n)
+                    emit(packet, n)
+                }
             }
             codec.releaseOutputBuffer(idx, false)
         }

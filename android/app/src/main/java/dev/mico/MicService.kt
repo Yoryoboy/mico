@@ -396,6 +396,10 @@ class MicService : Service() {
             }
         } catch (e: IOException) {
             Log.i(TAG, "client disconnected: ${e.message}")
+        } catch (e: RuntimeException) {
+            // MediaCodec throws IllegalStateException/CodecException (e.g. the system
+            // reclaimed the codec); end this session instead of crashing the app.
+            Log.w(TAG, "stream failed", e)
         } finally {
             try { rec.stop() } catch (_: Exception) {}
             rec.release()
