@@ -42,7 +42,7 @@ desktop/mico-bridge.py
 desktop/mico-bridge.py --pair
 
 # Local network or Tailscale (needs the token: --pair or --token)
-desktop/mico-bridge.py --host 192.168.1.50 
+desktop/mico-bridge.py --host 192.168.1.50
 desktop/mico-bridge.py --host my-tablet           # Tailscale MagicDNS name
 ```
 
