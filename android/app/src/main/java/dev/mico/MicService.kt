@@ -1,0 +1,329 @@
+package dev.mico
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
+import android.os.Build
+import android.os.IBinder
+import android.util.Log
+import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+/**
+ * Foreground service that listens on [PORT] and streams raw PCM from the microphone
+ * to one client. A new client replaces the current one.
+ *
+ * Accepted peers: loopback (USB via `adb forward`), local network (private ranges)
+ * and Tailscale. Network peers must present the pairing token; public IPs are refused.
+ *
+ * Wire protocol (v1):
+ *   client -> "MICO1 <token>\n"  stream request (token optional on loopback)
+ *   client -> "MICO1 PAIR\n"     loopback only; server answers "OK <token>\n" and closes
+ *   server -> 12-byte header, then raw little-endian PCM forever:
+ *     "MICO" | u8 version | u8 channels | u8 bits | u8 reserved | u32 LE sample rate
+ *
+ * The microphone is only opened while a client is streaming.
+ */
+class MicService : Service() {
+
+    companion object {
+        const val PORT = 28200
+        const val SAMPLE_RATE = 48000
+        const val CHANNELS = 1
+        const val BITS = 16
+        private const val TAG = "Mico"
+        private const val CHANNEL_ID = "mico"
+        private const val NOTIF_ID = 1
+        private const val ALERT_CHANNEL_ID = "mico_alert"
+        private const val ALERT_ID = 2
+
+        @Volatile var status: String = "Detenido"
+            private set
+        @Volatile var running = false
+            private set
+        var onStatus: ((String) -> Unit)? = null
+
+        fun start(ctx: Context) {
+            val i = Intent(ctx, MicService::class.java)
+            if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
+        }
+
+        fun stop(ctx: Context) {
+            ctx.stopService(Intent(ctx, MicService::class.java))
+        }
+    }
+
+    @Volatile private var server: ServerSocket? = null
+    @Volatile private var client: Socket? = null
+    private var worker: Thread? = null
+    private var streamer: Thread? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!startInForeground()) {
+            // Android 14+ refuses a microphone service started from the background
+            // (e.g. the system restarting us after a kill). Ask the user to reopen.
+            setStatus("Sin acceso al micrófono: abrí Mico para reactivarlo")
+            showAlert()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        getSystemService(NotificationManager::class.java).cancel(ALERT_ID)
+        if (worker == null) {
+            running = true
+            worker = Thread(::serveLoop, "mico-server").also { it.start() }
+        }
+        return START_STICKY
+    }
+
+    override fun onDestroy() {
+        running = false
+        foreground = false
+        closeQuietly(client)
+        closeQuietly(server)
+        worker?.interrupt()
+        worker = null
+        streamer = null
+        setStatus("Detenido")
+        super.onDestroy()
+    }
+
+    private fun serveLoop() {
+        try {
+            ServerSocket().use { ss ->
+                ss.reuseAddress = true
+                ss.bind(InetSocketAddress(PORT), 4)
+                server = ss
+                setStatus("Esperando a la PC (puerto $PORT)")
+                while (running) {
+                    val s = try { ss.accept() } catch (e: IOException) { break }
+                    if (!handshake(s)) {
+                        closeQuietly(s)
+                        continue
+                    }
+                    // Replace the current client: on a network link a dead peer may
+                    // take minutes to surface as a write error.
+                    closeQuietly(client)
+                    streamer?.join(1000)
+                    client = s
+                    streamer = Thread({
+                        stream(s)
+                        closeQuietly(s)
+                        if (client === s) {
+                            client = null
+                            if (running) setStatus("Esperando a la PC (puerto $PORT)")
+                        }
+                    }, "mico-stream").also { it.start() }
+                }
+            }
+        } catch (e: IOException) {
+            Log.e(TAG, "server error", e)
+            setStatus("Error: ${e.message}")
+        }
+    }
+
+    /**
+     * Reads the client hello and decides. Returns true when the socket should stream;
+     * pairing requests are answered here and return false.
+     */
+    private fun handshake(s: Socket): Boolean {
+        val remote = s.inetAddress
+        val loopback = remote.isLoopbackAddress && s.localAddress.isLoopbackAddress
+        if (!loopback && !Net.isPrivateOrTailscale(remote)) {
+            Log.w(TAG, "rejected public peer $remote")
+            return false
+        }
+        val line = try {
+            s.soTimeout = 3000
+            readLine(s, 128)
+        } catch (e: IOException) {
+            null
+        } ?: return false
+        s.soTimeout = 0
+        val parts = line.trim().split(" ")
+        if (parts.firstOrNull() != "MICO1") return false
+        val arg = parts.getOrNull(1).orEmpty()
+        val token = Token.get(this)
+        if (arg == "PAIR") {
+            if (loopback) {
+                try {
+                    s.getOutputStream().apply { write("OK $token\n".toByteArray()); flush() }
+                } catch (_: IOException) {}
+                Log.i(TAG, "paired over USB")
+            }
+            return false
+        }
+        if (!loopback && !Token.matches(token, arg)) {
+            Log.w(TAG, "bad token from $remote")
+            try {
+                s.getOutputStream().apply { write("ERR token\n".toByteArray()); flush() }
+            } catch (_: IOException) {}
+            return false
+        }
+        return true
+    }
+
+    private fun readLine(s: Socket, max: Int): String? {
+        val input = s.getInputStream()
+        val sb = StringBuilder()
+        while (sb.length < max) {
+            val c = input.read()
+            if (c < 0) return null
+            if (c == '\n'.code) return sb.toString()
+            sb.append(c.toChar())
+        }
+        return null
+    }
+
+    private fun stream(s: Socket) {
+        Log.i(TAG, "client ${s.inetAddress}")
+        s.tcpNoDelay = true
+        s.sendBufferSize = 8192
+        val channelMask = AudioFormat.CHANNEL_IN_MONO
+        val encoding = AudioFormat.ENCODING_PCM_16BIT
+        val minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE, channelMask, encoding)
+        // 10 ms chunks keep latency low; internal buffer gives headroom against hiccups.
+        val chunkBytes = SAMPLE_RATE / 100 * CHANNELS * (BITS / 8)
+        val rec = try {
+            @Suppress("MissingPermission")
+            AudioRecord(
+                MediaRecorder.AudioSource.MIC,
+                SAMPLE_RATE, channelMask, encoding,
+                maxOf(minBuf, chunkBytes * 8),
+            )
+        } catch (e: Exception) {
+            setStatus("No se pudo abrir el micrófono: ${e.message}")
+            return
+        }
+        if (rec.state != AudioRecord.STATE_INITIALIZED) {
+            setStatus("Micrófono no disponible (¿permiso?)")
+            rec.release()
+            return
+        }
+        try {
+            val out = s.getOutputStream()
+            val header = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
+                .put("MICO".toByteArray(Charsets.US_ASCII))
+                .put(1).put(CHANNELS.toByte()).put(BITS.toByte()).put(0)
+                .putInt(SAMPLE_RATE)
+            out.write(header.array())
+            out.flush()
+
+            rec.startRecording()
+            setStatus("Transmitiendo a la PC")
+            val buf = ByteArray(chunkBytes)
+            var silenced = false
+            var chunks = 0
+            while (running) {
+                val n = rec.read(buf, 0, buf.size)
+                if (n < 0) {
+                    setStatus("Error leyendo micrófono ($n)")
+                    break
+                }
+                if (n > 0) out.write(buf, 0, n)
+                // Android silently feeds zeros when another app takes the mic or we
+                // lost background access; check about once per second.
+                if (Build.VERSION.SDK_INT >= 29 && ++chunks % 100 == 0) {
+                    val now = rec.activeRecordingConfiguration?.isClientSilenced == true
+                    if (now != silenced) {
+                        silenced = now
+                        setStatus(
+                            if (now) "Micrófono silenciado por Android (otra app lo usa o falta permiso)"
+                            else "Transmitiendo a la PC"
+                        )
+                    }
+                }
+            }
+        } catch (e: IOException) {
+            Log.i(TAG, "client disconnected: ${e.message}")
+        } finally {
+            try { rec.stop() } catch (_: Exception) {}
+            rec.release()
+        }
+    }
+
+    private fun ongoing(text: String): Notification {
+        val pi = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        return Notification.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_mic)
+            .setContentTitle("Mico")
+            .setContentText(text)
+            .setContentIntent(pi)
+            .setOngoing(true)
+            .build()
+    }
+
+    /** Returns false when Android refuses the microphone foreground service. */
+    private fun startInForeground(): Boolean {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL_ID, "Mico", NotificationManager.IMPORTANCE_LOW)
+        )
+        return try {
+            val n = ongoing("Esperando a la PC")
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            } else {
+                startForeground(NOTIF_ID, n)
+            }
+            foreground = true
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "foreground start refused", e)
+            false
+        }
+    }
+
+    private fun showAlert() {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(
+            NotificationChannel(ALERT_CHANNEL_ID, "Avisos de Mico", NotificationManager.IMPORTANCE_HIGH)
+        )
+        val pi = PendingIntent.getActivity(
+            this, 1,
+            Intent(this, MainActivity::class.java).putExtra("autostart", true),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        nm.notify(
+            ALERT_ID,
+            Notification.Builder(this, ALERT_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_mic)
+                .setContentTitle("Mico se detuvo")
+                .setContentText("Tocá para reactivar el micrófono")
+                .setContentIntent(pi)
+                .setAutoCancel(true)
+                .build(),
+        )
+    }
+
+    @Volatile private var foreground = false
+
+    private fun setStatus(s: String) {
+        status = s
+        Log.i(TAG, s)
+        onStatus?.invoke(s)
+        if (foreground && running) {
+            getSystemService(NotificationManager::class.java).notify(NOTIF_ID, ongoing(s))
+        }
+    }
+
+    private fun closeQuietly(c: AutoCloseable?) {
+        try { c?.close() } catch (_: Exception) {}
+    }
+}
