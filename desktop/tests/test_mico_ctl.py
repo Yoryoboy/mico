@@ -110,6 +110,13 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual((code, out), (1, ""))
         self.assertEqual(err, "mico-ctl: ganancia fuera de rango (-30..30): 40\n")
 
+    def test_malformed_state_is_an_error_not_a_traceback(self):
+        for bad in ["STATE mute=x gain=0", "STATE mute", "STATE mute=0 gain=0"]:
+            t = FakeTablet(bad)
+            code, out, err = run("--host", "127.0.0.1", "-p", str(t.port), "-t", "tok")
+            self.assertEqual((code, out), (1, ""), bad)
+            self.assertTrue(err.startswith("mico-ctl: respuesta"), err)
+
     def test_bad_token(self):
         t = FakeTablet("ERR token")
         code, out, err = run("--host", "127.0.0.1", "-p", str(t.port), "-t", "bad")

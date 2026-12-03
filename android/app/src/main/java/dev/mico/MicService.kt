@@ -74,6 +74,7 @@ class MicService : Service() {
     private var worker: Thread? = null
     private var streamer: Thread? = null
     private val controlClients = java.util.concurrent.atomic.AtomicInteger()
+    private val controlSockets = java.util.concurrent.ConcurrentHashMap.newKeySet<Socket>()
 
     private enum class Hello { STREAM, CONTROL, NONE }
 
@@ -102,6 +103,7 @@ class MicService : Service() {
         foreground = false
         closeQuietly(client)
         closeQuietly(server)
+        controlSockets.forEach(::closeQuietly) // unblocks idle control sessions
         worker?.interrupt()
         worker = null
         streamer = null
@@ -195,10 +197,12 @@ class MicService : Service() {
             closeQuietly(s)
             return
         }
+        controlSockets += s
         Thread({
             try {
                 control(s)
             } finally {
+                controlSockets -= s
                 closeQuietly(s)
                 controlClients.decrementAndGet()
             }

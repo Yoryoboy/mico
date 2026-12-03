@@ -40,6 +40,8 @@ class ControlsTest {
         assertEquals(25, s.step("gain", "-3").gainDb)
         assertEquals(30, s.step("gain", "+3").gainDb)
         assertEquals(-30, MicSettings(gainDb = -29).step("gain", "-5").gainDb)
+        assertEquals(30, s.step("gain", Int.MAX_VALUE.toString()).gainDb)
+        assertEquals(-30, s.step("gain", Int.MIN_VALUE.toString()).gainDb)
         assertThrows(IllegalArgumentException::class.java) { s.step("ns", "1") }
         assertThrows(IllegalArgumentException::class.java) { s.step("gain", "x") }
     }

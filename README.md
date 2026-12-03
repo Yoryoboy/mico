@@ -86,6 +86,9 @@ desktop/mico-ctl.py --host my-tablet mute
   on its speaker).
 - Exit code 1 and a message on stderr on errors (bad value, tablet unreachable,
   rejected token, app too old).
+- Update the tablet app first: an app without control support takes the control
+  request for an audio client, so over USB it briefly cuts the bridge's audio (the bridge
+  reconnects) and over the network it answers with a token error.
 
 ## Running in the background
 

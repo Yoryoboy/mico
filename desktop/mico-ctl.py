@@ -66,7 +66,14 @@ def to_request(action, value):
 def parse_state(line):
     if not line.startswith("STATE "):
         raise CtlError(line[4:] if line.startswith("ERR ") else f"respuesta inesperada: {line!r}")
-    return {k: int(v) for k, v in (kv.split("=", 1) for kv in line.split()[1:])}
+    try:
+        state = {k: int(v) for k, v in (kv.split("=", 1) for kv in line.split()[1:])}
+    except ValueError:
+        raise CtlError(f"respuesta inesperada: {line!r}") from None
+    missing = {"mute", "gain", *BOOL_KEYS} - state.keys()
+    if missing:
+        raise CtlError(f"respuesta incompleta (falta {', '.join(sorted(missing))}): {line!r}")
+    return state
 
 
 def format_state(st):
@@ -122,7 +129,8 @@ def open_session(host, port, token):
         raise CtlError("la app de la tablet no soporta control: instalá la versión nueva")
     if first == "ERR token":
         s.close()
-        raise CtlError("token rechazado. Emparejá con `mico-bridge.py --pair` o pasá --token")
+        raise CtlError("token rechazado. Emparejá con `mico-bridge.py --pair` o pasá --token "
+                       "(si la app de la tablet es anterior al control, actualizala)")
     try:
         return sess, parse_state(first)
     except CtlError:

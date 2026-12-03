@@ -60,7 +60,7 @@ data class MicSettings(
         if (key != "gain") throw IllegalArgumentException("STEP solo admite gain")
         val d = delta.removePrefix("+").toIntOrNull()
             ?: throw IllegalArgumentException("paso inválido: $delta")
-        return copy(gainDb = (gainDb + d).coerceIn(MIN_GAIN_DB, MAX_GAIN_DB))
+        return copy(gainDb = (gainDb.toLong() + d).coerceIn(MIN_GAIN_DB.toLong(), MAX_GAIN_DB.toLong()).toInt())
     }
 
     /** Linear factor for 16-bit samples: 0 when muted. */
