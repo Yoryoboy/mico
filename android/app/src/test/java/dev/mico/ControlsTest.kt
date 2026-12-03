@@ -66,6 +66,21 @@ class ControlsTest {
         }
     }
 
+    @Test fun stepClampsEveryIntegerForEveryGain() {
+        val ds = mutableListOf<java.math.BigInteger>()
+        for (b in listOf(Long.MAX_VALUE.toBigInteger(), Long.MIN_VALUE.toBigInteger(), 0.toBigInteger(),
+                         60.toBigInteger(), (-60).toBigInteger(), java.math.BigInteger.TEN.pow(40), java.math.BigInteger.TEN.pow(40).negate()))
+            for (o in -3L..3L) ds += b + o.toBigInteger()
+        for (o in -70L..70L) ds += o.toBigInteger()
+        for (g in -30..30) for (d in ds) {
+            val exp = (g.toBigInteger() + d).coerceIn((-30).toBigInteger(), 30.toBigInteger()).toInt()
+            assertEquals("$g $d", exp, MicSettings(gainDb = g).step("gain", d.toString()).gainDb)
+            if (d.signum() >= 0) assertEquals("$g +$d", exp, MicSettings(gainDb = g).step("gain", "+$d").gainDb)
+        }
+        for (bad in listOf("", "+", "-", "3.5", "1e3", "--3", " 3", "3 ", "0x10", "++3", "+ 3", "\u0663", "\uFF13", "1_000", "-+3"))
+            assertThrows("'$bad'", IllegalArgumentException::class.java) { MicSettings().step("gain", bad) }
+    }
+
     @Test fun badInputLeavesSettingsUnchanged() {
         val s = MicSettings(mute = true, gainDb = 4, ns = true)
         assertThrows(IllegalArgumentException::class.java) { s.with("volume", "1") }
