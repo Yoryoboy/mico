@@ -24,6 +24,8 @@ data class MicSettings(
     companion object {
         const val MIN_GAIN_DB = -30
         const val MAX_GAIN_DB = 30
+        val EFFECT_KEYS = setOf("ns", "agc", "aec")
+        private val INTEGER = Regex("-?[0-9]+")
     }
 
     /**
@@ -59,10 +61,11 @@ data class MicSettings(
     fun step(key: String, delta: String): MicSettings {
         if (key != "gain") throw IllegalArgumentException("STEP solo admite gain")
         val digits = delta.removePrefix("+")
-        if (!Regex("-?[0-9]+").matches(digits)) throw IllegalArgumentException("paso inválido: $delta")
-        // Any integer is accepted and clamped, however large (saturate past Long).
-        val d = digits.toLongOrNull() ?: if (digits.startsWith("-")) Long.MIN_VALUE / 2 else Long.MAX_VALUE / 2
-        return copy(gainDb = (gainDb + d).coerceIn(MIN_GAIN_DB.toLong(), MAX_GAIN_DB.toLong()).toInt())
+        if (!INTEGER.matches(digits)) throw IllegalArgumentException("paso inválido: $delta")
+        // Any integer is accepted: saturate the delta first so the sum never overflows.
+        val span = (MAX_GAIN_DB - MIN_GAIN_DB).toBigInteger()
+        val d = digits.toBigInteger().coerceIn(-span, span).toInt()
+        return copy(gainDb = (gainDb + d).coerceIn(MIN_GAIN_DB, MAX_GAIN_DB))
     }
 
     /** Linear factor for 16-bit samples: 0 when muted. */
@@ -113,26 +116,25 @@ class Effects {
     private var agc: AudioEffect? = null
     private var aec: AudioEffect? = null
 
-    /**
-     * Binds the effects to a new recorder. Effects that are off in [s] keep the platform's
-     * default state: we only force them off once the user changes a setting live.
-     */
+    /** Binds the effects to a new recorder and applies [s] (see [apply]). */
     @Synchronized
-    fun attach(sessionId: Int, s: MicSettings) {
+    fun attach(sessionId: Int, s: MicSettings, explicit: Set<String>) {
         release()
         if (available.ns) ns = create("ns") { NoiseSuppressor.create(sessionId) }
         if (available.agc) agc = create("agc") { AutomaticGainControl.create(sessionId) }
         if (available.aec) aec = create("aec") { AcousticEchoCanceler.create(sessionId) }
-        if (s.ns) enable(ns, true)
-        if (s.agc) enable(agc, true)
-        if (s.aec) enable(aec, true)
+        apply(s, explicit)
     }
 
+    /**
+     * Applies the settings to the effects the user has set at least once ([explicit]);
+     * an effect never set keeps Android's default for the recorder.
+     */
     @Synchronized
-    fun apply(s: MicSettings) {
-        enable(ns, s.ns)
-        enable(agc, s.agc)
-        enable(aec, s.aec)
+    fun apply(s: MicSettings, explicit: Set<String>) {
+        if ("ns" in explicit) enable(ns, s.ns)
+        if ("agc" in explicit) enable(agc, s.agc)
+        if ("aec" in explicit) enable(aec, s.aec)
     }
 
     @Synchronized
@@ -161,6 +163,9 @@ object Controls {
         private set
     /** Effects of the recorder currently streaming, if any. */
     @Volatile var effects: Effects? = null
+    /** Effects the user has set at least once (on or off); the others keep Android's default. */
+    @Volatile var explicitEffects: Set<String> = emptySet()
+        private set
     @Volatile var onChange: (() -> Unit)? = null
 
     /** Synchronized with [command] so a reload never overwrites a just-acknowledged change. */
@@ -174,6 +179,7 @@ object Controls {
             agc = p.getBoolean("agc", false),
             aec = p.getBoolean("aec", false),
         )
+        explicitEffects = p.getStringSet("fx_explicit", null).orEmpty() intersect MicSettings.EFFECT_KEYS
     }
 
     /**
@@ -187,7 +193,9 @@ object Controls {
             "STEP" -> settings.step(key, value)
             else -> throw IllegalArgumentException("comando desconocido: $verb")
         }
+        val explicit = if (verb == "SET" && key in MicSettings.EFFECT_KEYS) explicitEffects + key else explicitEffects
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putStringSet("fx_explicit", explicit)
             .putBoolean("mute", s.mute)
             .putInt("gain_db", s.gainDb)
             .putBoolean("ns", s.ns)
@@ -195,7 +203,8 @@ object Controls {
             .putBoolean("aec", s.aec)
             .apply()
         settings = s
-        effects?.apply(s)
+        explicitEffects = explicit
+        effects?.apply(s, explicit)
         onChange?.invoke()
         return s
     }

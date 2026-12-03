@@ -3,6 +3,7 @@ package dev.mico
 import dev.mico.Protocol.Hello
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ProtocolTest {
@@ -26,6 +27,15 @@ class ProtocolTest {
         assertEquals(Hello.BAD_TOKEN, Protocol.hello("MICO1 CTRL nope", loopback = false, good))
         assertEquals(Hello.BAD_TOKEN, Protocol.hello("MICO1 CTRL", loopback = false, good))
         assertEquals(Hello.CONTROL, Protocol.hello("MICO1 CTRL -", loopback = true, good))
+    }
+
+    @Test fun networkNeverAcceptedWithoutToken() {
+        for (line in listOf("MICO1 PAIR", "MICO1 CTRL PAIR", "MICO1 -", "MICO1", "MICO1 CTRL",
+                            "MICO1 CTRL -", "MICO1  tok", "MICO1 tok\u0000")) {
+            val r = Protocol.hello(line, loopback = false, good)
+            assertTrue(line, r == Hello.INVALID || r == Hello.BAD_TOKEN)
+        }
+        assertEquals(Hello.PAIR, Protocol.hello("MICO1 CTRL PAIR", loopback = true, good))
     }
 
     @Test fun unknownHellosAreInvalid() {

@@ -51,6 +51,21 @@ class ControlsTest {
         assertEquals(-30, s.step("gain", "-999999999999999999999999").gainDb)
     }
 
+    @Test fun stepNearLongLimitsClampsTowardSign() {
+        for (g in listOf(-30, -1, 0, 1, 30)) {
+            val s = MicSettings(gainDb = g)
+            assertEquals(30, s.step("gain", Long.MAX_VALUE.toString()).gainDb)
+            assertEquals(30, s.step("gain", "+" + Long.MAX_VALUE).gainDb)
+            assertEquals(30, s.step("gain", "9223372036854775802").gainDb)
+            assertEquals(-30, s.step("gain", Long.MIN_VALUE.toString()).gainDb)
+            assertEquals(-30, s.step("gain", "-9223372036854775803").gainDb)
+            assertEquals(g, s.step("gain", "-0").gainDb)
+        }
+        for (bad in listOf("+", "-", "3.5", "1e3", "--3", " 3", "0x10")) {
+            assertThrows(IllegalArgumentException::class.java) { MicSettings().step("gain", bad) }
+        }
+    }
+
     @Test fun badInputLeavesSettingsUnchanged() {
         val s = MicSettings(mute = true, gainDb = 4, ns = true)
         assertThrows(IllegalArgumentException::class.java) { s.with("volume", "1") }

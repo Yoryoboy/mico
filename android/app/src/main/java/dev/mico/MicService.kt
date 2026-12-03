@@ -273,9 +273,9 @@ class MicService : Service() {
             rec.release()
             return
         }
-        val effects = Effects().also { it.attach(rec.audioSessionId, Controls.settings) }
+        val effects = Effects().also { it.attach(rec.audioSessionId, Controls.settings, Controls.explicitEffects) }
         Controls.effects = effects
-        effects.apply(Controls.settings) // a SET may have landed before publishing
+        effects.apply(Controls.settings, Controls.explicitEffects) // a SET may have landed before publishing
         try {
             val out = s.getOutputStream()
             val header = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)

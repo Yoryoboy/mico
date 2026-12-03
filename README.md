@@ -82,8 +82,8 @@ desktop/mico-ctl.py --host my-tablet mute
 - The tablet gain is applied before the audio leaves it; the PipeWire source volume
   (`pactl set-source-volume mico ...`) still works on top of it.
 - Effects not offered by the tablet show as "no disponible en esta tablet".
-  An effect you never turned on keeps Android's default for the microphone; once you
-  switch it during a stream, the tablet follows your setting.
+  An effect you never set keeps Android's default for the microphone; once you set it
+  (on or off), the tablet follows your setting on every stream.
   Echo cancellation only removes what the tablet itself plays (e.g. Moonlight audio
   on its speaker).
 - Exit code 1 and a message on stderr on errors (bad value, tablet unreachable,
