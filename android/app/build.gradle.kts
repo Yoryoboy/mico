@@ -6,6 +6,8 @@ plugins {
 android {
     namespace = "dev.mico"
     compileSdk = 36
+    // RNNoise (noise suppression) is native: sdkmanager "ndk;27.2.12479018" "cmake;3.22.1"
+    ndkVersion = "27.2.12479018"
 
     defaultConfig {
         applicationId = "dev.mico"
@@ -13,6 +15,23 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
+        ndk {
+            // 32- and 64-bit ARM phones and tablets; no x86 emulators, to keep the APK small.
+            abiFilters += listOf("armeabi-v7a", "arm64-v8a")
+        }
+        externalNativeBuild {
+            cmake {
+                // 16 KB page-size devices (Android 15+) need 16 KB-aligned segments.
+                arguments += "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
     }
 
     buildTypes {

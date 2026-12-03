@@ -393,7 +393,7 @@ class MicService : Service() {
             return fx
         }
 
-        // NS/AEC only work on the voice-call path on Qualcomm HALs (see [Capture]).
+        // AEC only works on the voice-call path on Qualcomm HALs (see [Capture]).
         var seenSettings = Controls.settings
         var seenExplicit = Controls.explicitEffects
         var wanted = Capture.of(seenSettings, seenExplicit, Effects.available)
@@ -406,6 +406,9 @@ class MicService : Service() {
         var rec = first.first
         var source = first.second
         var effects = attachEffects(rec)
+        // RNNoise state exists only while ns is on; freed when it turns off or the stream ends.
+        val noise = NoiseSuppression(RnNoise::create)
+        noise.update(NoiseSuppression.wanted(seenSettings, seenExplicit, Effects.available))
         // Wi-Fi power saving batches packets (tens to hundreds of ms); keep the radio awake.
         val wifiLock = if (sess.loopback) null else wifiLock()
         val streaming = "Transmitiendo a la PC" +
@@ -475,6 +478,7 @@ class MicService : Service() {
                     if (settings !== seenSettings || explicit !== seenExplicit) {
                         seenSettings = settings
                         seenExplicit = explicit
+                        noise.update(NoiseSuppression.wanted(settings, explicit, Effects.available))
                         val want = Capture.of(settings, explicit, Effects.available)
                         if (want != wanted) {
                             wanted = want
@@ -499,6 +503,9 @@ class MicService : Service() {
                             }
                         }
                     }
+                    // Denoise first (int16 domain, before the gain); a chunk that is not
+                    // whole 10 ms frames goes out as captured.
+                    noise.process(buf, n)
                     if (settings.mute) {
                         // The meter shows the input in grey while muted; never a clip.
                         level.publish(Pcm.peak(Pcm.level(buf, n)))
@@ -535,6 +542,7 @@ class MicService : Service() {
             // reclaimed the codec); end this session instead of crashing the app.
             Log.w(TAG, "stream failed", e)
         } finally {
+            noise.close()
             if (Controls.effects === effects) Controls.effects = null
             effects.release()
             try { rec.stop() } catch (_: Exception) {}

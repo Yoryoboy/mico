@@ -4,7 +4,6 @@ import android.content.Context
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.AudioEffect
 import android.media.audiofx.AutomaticGainControl
-import android.media.audiofx.NoiseSuppressor
 import android.util.Log
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -14,7 +13,7 @@ data class MicSettings(
     val mute: Boolean = false,
     /** Software gain in dB applied on the tablet, [MIN_GAIN_DB]..[MAX_GAIN_DB]. */
     val gainDb: Int = 0,
-    /** Android noise suppressor. */
+    /** Noise suppression: RNNoise, run on the tablet (see [NoiseSuppression]). */
     val ns: Boolean = false,
     /** Android automatic gain control. */
     val agc: Boolean = false,
@@ -147,24 +146,29 @@ class LevelTap {
 }
 
 /**
- * Android's built-in capture effects, bound to the recorder of the current stream.
- * Toggled live from the control channel; released when the stream ends.
+ * Android's built-in capture effects (AGC and AEC), bound to the recorder of the current
+ * stream. Toggled live from the control channel; released when the stream ends. Noise
+ * suppression is not an Android effect: RNNoise runs in the app ([NoiseSuppression]).
  */
 class Effects {
     data class Availability(val ns: Boolean, val agc: Boolean, val aec: Boolean)
 
     companion object {
         private const val TAG = "Mico"
+
+        /** ns follows the bundled RNNoise library; agc and aec what Android offers. */
+        fun availability(rnnoise: Boolean, agc: Boolean, aec: Boolean): Availability =
+            Availability(ns = rnnoise, agc = agc, aec = aec)
+
         val available: Availability by lazy {
-            Availability(
-                ns = NoiseSuppressor.isAvailable(),
+            availability(
+                rnnoise = RnNoise.available,
                 agc = AutomaticGainControl.isAvailable(),
                 aec = AcousticEchoCanceler.isAvailable(),
             )
         }
     }
 
-    private var ns: AudioEffect? = null
     private var agc: AudioEffect? = null
     private var aec: AudioEffect? = null
 
@@ -172,7 +176,6 @@ class Effects {
     @Synchronized
     fun attach(sessionId: Int, s: MicSettings, explicit: Set<String>) {
         release()
-        if (available.ns) ns = create("ns") { NoiseSuppressor.create(sessionId) }
         if (available.agc) agc = create("agc") { AutomaticGainControl.create(sessionId) }
         if (available.aec) aec = create("aec") { AcousticEchoCanceler.create(sessionId) }
         apply(s, explicit)
@@ -184,15 +187,14 @@ class Effects {
      */
     @Synchronized
     fun apply(s: MicSettings, explicit: Set<String>) {
-        if ("ns" in explicit) enable(ns, s.ns)
         if ("agc" in explicit) enable(agc, s.agc)
         if ("aec" in explicit) enable(aec, s.aec)
     }
 
     @Synchronized
     fun release() {
-        listOf(ns, agc, aec).forEach { e -> try { e?.release() } catch (_: Exception) {} }
-        ns = null; agc = null; aec = null
+        listOf(agc, aec).forEach { e -> try { e?.release() } catch (_: Exception) {} }
+        agc = null; aec = null
     }
 
     private fun create(name: String, make: () -> AudioEffect?): AudioEffect? = try {
@@ -208,16 +210,17 @@ class Effects {
 }
 
 /**
- * Capture path for the recorder. Qualcomm HALs run their noise suppressor and echo
- * canceller (Fluence) only on the voice-call path, so explicitly turning either on moves
- * the capture to VOICE_COMMUNICATION; everything else, AGC included, stays on MIC.
+ * Capture path for the recorder. Qualcomm HALs run their echo canceller (Fluence) only on
+ * the voice-call path, so explicitly turning AEC on moves the capture to
+ * VOICE_COMMUNICATION; everything else stays on MIC, including noise suppression (RNNoise
+ * runs in the app on any path) and AGC.
  */
 enum class Capture {
     MIC, VOICE;
 
     companion object {
         fun of(s: MicSettings, explicit: Set<String>, available: Effects.Availability): Capture =
-            if ((available.ns && s.ns && "ns" in explicit) || (available.aec && s.aec && "aec" in explicit)) VOICE else MIC
+            if (available.aec && s.aec && "aec" in explicit) VOICE else MIC
     }
 }
 

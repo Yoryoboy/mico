@@ -17,8 +17,10 @@ TCP retransmissions piling up delay. Over USB it stays lossless PCM over TCP.
 
 ## Layout
 
-- `android/` — Kotlin app, no dependencies. Foreground service (`MicService`) that
-  streams the microphone to one client; the mic is only opened while streaming.
+- `android/` — Kotlin app, no library dependencies. Foreground service (`MicService`)
+  that streams the microphone to one client; the mic is only opened while streaming.
+  Noise suppression is [RNNoise](https://github.com/xiph/rnnoise), vendored in
+  `android/app/src/main/cpp/rnnoise/` and built with the NDK (see below).
 - `desktop/mico-bridge.py` — Python 3, no third-party packages. Receives the audio,
   decodes Opus with the system libopus (`ctypes`), and publishes it as a PipeWire
   `Audio/Source` node with `pw-cat`. Tests: `python3 -m unittest discover -s desktop`.
@@ -26,9 +28,16 @@ TCP retransmissions piling up delay. Over USB it stays lossless PCM over TCP.
   SVGs and the Android launcher/notification vector drawables from one geometry;
   rerun it with `python3 branding/generate.py` after changing the logo.
 - `desktop/mico-ctl.py` — controls the tablet microphone from the PC (mute, gain,
-  Android noise suppression / automatic gain control / echo cancellation).
+  noise suppression, Android automatic gain control / echo cancellation).
 
 ## Build and install the app
+
+The app includes a native library (RNNoise), so the build needs the Android NDK and
+CMake from the Android SDK, once:
+
+```sh
+sdkmanager "ndk;27.2.12479018" "cmake;3.22.1"
+```
 
 ```sh
 cd android
@@ -49,6 +58,9 @@ no libraries):
   to reset. TalkBack and a keyboard can adjust it too (arrows, Page Up/Down, Home/End).
 - **Effects**: noise suppression, automatic gain control and echo cancellation. An
   effect never set shows **Según Android**; one the tablet lacks shows **No disponible**.
+  Noise suppression is RNNoise running on the tablet itself (not an Android effect), so it
+  works the same on every tablet; it shows **No disponible** only if its native library
+  failed to load.
 - **Level meter and saturation**: 24 segments with the level actually sent to the PC
   (after the gain), a peak marker, and a **Saturación** lamp (the dial arc turns red too)
   that stays on 1.5 s after the last clipped sample.
@@ -98,7 +110,7 @@ desktop/mico-ctl.py toggle-mute     # handy for a KDE global shortcut
 desktop/mico-ctl.py gain 6          # tablet gain in dB, -30..30
 desktop/mico-ctl.py gain +3         # relative (+N / -N), clamped to the range
 desktop/mico-ctl.py gain =-6        # absolute negative value
-desktop/mico-ctl.py ns on           # Android noise suppression     (on|off|toggle)
+desktop/mico-ctl.py ns on           # noise suppression (RNNoise)   (on|off|toggle)
 desktop/mico-ctl.py agc on          # Android automatic gain control
 desktop/mico-ctl.py aec on          # Android acoustic echo cancellation
 desktop/mico-ctl.py --host my-tablet mute
@@ -111,10 +123,15 @@ desktop/mico-ctl.py --host my-tablet mute
 - Effects not offered by the tablet show as "no disponible en esta tablet".
   An effect you never set keeps Android's default for the microphone; once you set it
   (on or off), the tablet follows your setting on every stream.
-  Turning on noise suppression or echo cancellation switches the tablet to its
-  voice-call capture mode (the only path where many tablets, e.g. Qualcomm ones, actually
-  run these effects), so the sound may change a little; with both off it goes back to
-  the normal microphone. The stream keeps running across the switch.
+  Turning on echo cancellation switches the tablet to its voice-call capture mode (the
+  only path where many tablets, e.g. Qualcomm ones, actually run it), so the sound may
+  change a little; with it off it goes back to the normal microphone. The stream keeps
+  running across the switch.
+- Noise suppression runs [RNNoise](https://github.com/xiph/rnnoise) (Xiph.Org,
+  BSD-3-Clause; the license is in `android/app/src/main/cpp/rnnoise/COPYING`) on the
+  tablet, on every 10 ms of audio before the gain, so the PC receives already cleaned
+  audio. It keeps voices and removes steady sounds (fans, hum, hiss), and adds about
+  20 ms of delay while on. Turning it on or off applies live, without reconnecting.
   Echo cancellation only removes what the tablet itself plays (e.g. Moonlight audio
   on its speaker).
 - Exit code 1 and a message on stderr on errors (bad value, tablet unreachable,
@@ -155,6 +172,7 @@ back to PCM automatically.
 python3 -m unittest discover -s desktop
 python3 -m unittest discover -s desktop/tests
 cd android && JAVA_HOME=/usr/lib/jvm/java-21-openjdk ./gradlew testDebugUnitTest
+android/app/src/main/cpp/test/run.sh   # RNNoise on the PC with cc: noise drops, voice stays
 ```
 
 ## Protocol (v2)
@@ -187,7 +205,8 @@ Control session, on the same port and with the same peer/token rules:
    the streaming client. At most 4 control sessions; extra ones get `ERR busy`.
 2. Server replies with the state line:
    `STATE mute=0 gain=0 ns=0 agc=0 aec=0 has_ns=1 has_agc=1 has_aec=1`
-   (`has_*`: whether the tablet offers that Android effect).
+   (`has_*`: whether the tablet offers that effect; `has_ns` is whether the RNNoise
+   library loaded).
 3. Requests, one line each, answered with the new `STATE` line or `ERR <reason>`
    (settings unchanged on error):
    - `GET`
