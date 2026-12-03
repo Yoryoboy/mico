@@ -58,6 +58,10 @@ class OpusEncoder(rate: Int, channels: Int, bitrate: Int) : AutoCloseable {
             }
             buf.clear()
             val n = minOf(len - off, buf.remaining())
+            if (n == 0) { // zero-capacity buffer: give it back and drop the rest
+                codec.queueInputBuffer(idx, 0, 0, ptsUs, 0)
+                break
+            }
             buf.put(pcm, off, n)
             codec.queueInputBuffer(idx, 0, n, ptsUs, 0)
             ptsUs += n * 1_000_000L / bytesPerSecond

@@ -579,7 +579,7 @@ def main():
             if seqr.received:
                 log(f"Sesión: {seqr.summary()}")
             if reason == "no_udp" and args.transport == "auto":
-                log(f"No llega audio por UDP (¿firewall?); TCP por {UDP_RETRY} s y se reintenta UDP.")
+                log(f"No llega audio por UDP (¿firewall?); se usa TCP y se reintenta UDP al reconectar pasados {UDP_RETRY} s.")
                 udp_off_until = time.monotonic() + UDP_RETRY
             elif reason == "silent":
                 log("Se cortó el audio por UDP; reconectando...")
