@@ -1,0 +1,471 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mico · 02 Tablero</title>
+<style>
+:root{
+  --bg:#0E141B; --surface:#1A2531; --surface-2:#223042; --line:#33465C;
+  --text:#EEF2F6; --text-2:#A9B6C4; --off:#8C99A8;
+  --teal:#16C2B4; --teal-ink:#04211E; --teal-soft:rgba(22,194,180,.14);
+  --cream:#F7DFC0; --brown:#B8733A;
+  --danger:#FF6B5E; --danger-ink:#2B0B08; --warn:#F2B544; --warn-ink:#2A1C00;
+  --seg-off:#26364A; --focus:#F7DFC0;
+  --font:system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans",Ubuntu,Cantarell,sans-serif;
+  --mono:ui-monospace,"SF Mono","Roboto Mono","Noto Sans Mono",Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+[hidden]{display:none !important}
+html,body{margin:0;height:100%;background:#070B10;color:var(--text);font-family:var(--font);overflow:hidden}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:3px solid var(--focus);outline-offset:3px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+svg.i{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+
+.app{position:absolute;left:50%;top:50%;width:1280px;height:800px;transform:translate(-50%,-50%);background:var(--bg);
+  overflow:auto;display:flex;flex-direction:column}
+.top{display:flex;align-items:center;gap:14px;padding:16px 24px 0;min-height:72px}
+.brand{display:flex;align-items:center;gap:12px}
+.brand svg{width:40px;height:40px}
+.brand b{font-size:22px}
+.brand small{display:block;font-size:14px;color:var(--text-2)}
+.spacer{flex:1}
+
+/* switch (maps to android.widget.Switch) */
+.sw{width:52px;height:32px;border-radius:16px;background:#3A4B60;position:relative;flex:none;transition:background-color 150ms linear}
+.sw::after{content:"";position:absolute;top:4px;left:4px;width:24px;height:24px;border-radius:50%;background:#D5DDE6;transition:transform 150ms ease-out}
+[aria-checked=true] .sw{background:var(--teal)}
+[aria-checked=true] .sw::after{transform:translateX(20px);background:#fff}
+.sw.neutral::after{transform:translateX(10px);background:var(--off)}
+.svc{display:flex;align-items:center;gap:12px;min-height:48px;padding:0 6px 0 16px;border-radius:24px;border:1px solid var(--line);background:var(--surface)}
+.svc .lbl{text-align:right;line-height:1.2}
+.svc .lbl small{display:block;font-size:13px;color:var(--text-2)}
+
+.grid{flex:1;display:grid;grid-template-columns:7fr 5fr;grid-template-rows:auto auto 1fr;gap:16px;padding:16px 24px 24px;
+  grid-template-areas:"estado mic" "gain conn" "fx conn"}
+.card{background:var(--surface);border:1px solid transparent;border-radius:16px;padding:16px 20px;min-width:0;position:relative}
+.card h2{margin:0;font-size:14px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:var(--text-2);display:flex;align-items:center;gap:8px}
+.card-head{display:flex;align-items:center;gap:12px;min-height:28px}
+.pc-tag{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:#1A2531;background:var(--cream);border-radius:12px;padding:3px 10px;
+  opacity:0;transition:opacity 200ms linear}
+.pc-tag svg{width:16px;height:16px}
+.pc-tag.show{opacity:1}
+.flash{animation:flash 600ms ease-out 1}
+@keyframes flash{0%,50%,100%{box-shadow:0 0 0 0 rgba(247,223,192,0)}25%,75%{box-shadow:0 0 0 4px rgba(247,223,192,.6)}}
+
+/* estado */
+.estado{grid-area:estado}
+.status-line{display:flex;align-items:flex-start;gap:12px;margin:8px 0 4px}
+.dot{width:12px;height:12px;border-radius:50%;background:var(--off);margin-top:8px;flex:none}
+[data-svc=streaming] .dot{background:var(--teal)}
+[data-svc=waiting] .dot{background:var(--warn);animation:pulse 1200ms ease-in-out infinite}
+[data-android=true] .dot{background:var(--warn);animation:none}
+@keyframes pulse{50%{opacity:.4}}
+#status-text{font-size:20px;font-weight:600;line-height:1.3;flex:1}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:700;border-radius:12px;padding:3px 10px;border:1px solid var(--line);color:var(--text-2)}
+.pill.danger{background:var(--danger);color:var(--danger-ink);border-color:var(--danger)}
+.status-help{margin:0 0 8px 24px;font-size:15px;color:var(--text-2)}
+.status-help:empty{display:none}
+[data-android=true] .estado{border-color:var(--warn)}
+[data-mute=true] .estado{border-color:var(--danger)}
+.meter-wrap{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:12px}
+.meter-wrap .k{font-size:14px;color:var(--text-2)}
+.meter{display:grid;grid-template-columns:repeat(32,1fr);gap:3px;height:22px;position:relative}
+.seg{background:var(--seg-off);border-radius:2px}
+.seg.on{background:var(--teal)} .seg.on.y{background:var(--warn)} .seg.on.r{background:var(--danger)}
+.seg.peak{background:var(--cream)}
+[data-mute=true] .seg.on{background:var(--off)}
+.scale{display:grid;grid-template-columns:auto 1fr auto;gap:12px;margin-top:4px}
+#scale{position:relative;height:16px;font-size:12px;color:var(--text-2);font-variant-numeric:tabular-nums}
+#scale span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+.clip{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:700;color:var(--text-2);min-width:96px}
+.clip i{width:12px;height:12px;border-radius:50%;background:var(--seg-off)}
+.clip.on{color:var(--danger)} .clip.on i{background:var(--danger)}
+.meter-note{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:13px;color:var(--text);background:rgba(14,20,27,.82);border-radius:4px}
+
+/* mute */
+.mic{grid-area:mic;padding:0;border:none;background:transparent}
+.mute{width:100%;height:100%;min-height:120px;display:flex;align-items:center;gap:18px;padding:18px 20px;border-radius:16px;border:2px solid var(--teal);
+  background:var(--surface);text-align:left;transition:background-color 160ms linear,border-color 160ms linear,color 160ms linear}
+.mute .ic{width:72px;height:72px;border-radius:50%;display:grid;place-items:center;background:var(--teal);color:var(--teal-ink);flex:none;transition:background-color 160ms linear}
+.mute .ic svg{width:36px;height:36px}
+.mute .t{flex:1}
+.mute .t b{display:block;font-size:24px}
+.mute .t small{display:block;font-size:15px;color:var(--text-2);margin-top:4px}
+.mute .off{display:none}
+.mute[aria-checked=true]{background:var(--danger);border-color:var(--danger);color:var(--danger-ink)}
+.mute[aria-checked=true] .ic{background:var(--danger-ink);color:var(--danger)}
+.mute[aria-checked=true] .t small{color:var(--danger-ink)}
+.mute[aria-checked=true] .on{display:none}
+.mute[aria-checked=true] .off{display:block}
+.mute[aria-checked=true] .sw{background:var(--danger-ink)}
+.mute[aria-checked=true] .sw::after{background:var(--danger)}
+
+/* gain */
+.gain{grid-area:gain}
+.gain-val{font-size:40px;font-weight:700;font-variant-numeric:tabular-nums;margin-left:auto;line-height:1}
+.gain-val small{font-size:18px;color:var(--text-2);font-weight:600;margin-left:4px}
+.gain-row{display:flex;align-items:center;gap:14px;margin-top:8px}
+.sq{width:52px;height:52px;border-radius:12px;border:1px solid var(--line);background:var(--surface-2);display:grid;place-items:center;flex:none}
+.range-wrap{flex:1;min-width:0}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:44px;background:transparent;margin:0}
+input[type=range]::-webkit-slider-runnable-track{height:10px;border-radius:5px;background:var(--track)}
+input[type=range]::-moz-range-track{height:10px;border-radius:5px;background:var(--track)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:28px;height:28px;margin-top:-9px;border-radius:50%;background:#fff;border:4px solid var(--teal)}
+input[type=range]::-moz-range-thumb{width:20px;height:20px;border-radius:50%;background:#fff;border:4px solid var(--teal)}
+.ticks{position:relative;height:18px;margin:0 14px;font-size:12px;color:var(--text-2);font-variant-numeric:tabular-nums}
+.ticks span{position:absolute;transform:translateX(-50%)}
+.gain-foot{display:flex;align-items:center;justify-content:space-between;margin-top:8px;gap:12px}
+.gain-foot p{margin:0;font-size:14px;color:var(--text-2)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 16px;border-radius:12px;border:1px solid var(--line);background:var(--surface-2);font-size:15px;font-weight:600}
+.btn[aria-disabled=true]{color:var(--off)}
+.btn.warn{background:var(--warn);color:var(--warn-ink);border-color:var(--warn)}
+.btn.primary{background:var(--teal);color:var(--teal-ink);border-color:var(--teal)}
+
+/* effects */
+.fx{grid-area:fx;display:flex;flex-direction:column}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:12px;flex:1}
+.tile{display:flex;flex-direction:column;align-items:flex-start;gap:4px;text-align:left;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--surface-2);
+  transition:border-color 150ms linear,background-color 150ms linear}
+.tile .top-row{display:flex;justify-content:space-between;align-items:center;width:100%}
+.tile .ic{width:40px;height:40px;border-radius:10px;display:grid;place-items:center;background:var(--bg);color:var(--text-2)}
+.tile b{font-size:16px}
+.tile small{font-size:14px;color:var(--text-2);line-height:1.3}
+.tile .state{font-size:14px;font-weight:600;color:var(--text-2);margin-top:auto}
+.tile[aria-checked=true]{border-color:var(--teal);background:var(--teal-soft)}
+.tile[aria-checked=true] .ic{background:var(--teal);color:var(--teal-ink)}
+.tile[aria-checked=true] .state{color:var(--teal)}
+.tile[aria-disabled=true]{border-style:dashed;border-color:var(--off);background:transparent;cursor:not-allowed}
+.tile[aria-disabled=true] .sw{display:none}
+.tile[aria-disabled=true] b{color:var(--text-2)}
+.tile[aria-disabled=true] .state{color:var(--off)}
+
+/* connection */
+.conn{grid-area:conn;display:flex;flex-direction:column}
+.warn-card{margin-top:10px;background:#3A2E12;border:1px solid var(--warn);border-radius:12px;padding:10px 14px;display:grid;grid-template-columns:auto 1fr;gap:4px 10px}
+.warn-card svg{color:var(--warn)}
+.warn-card b{font-size:15px}
+.warn-card p{grid-column:2;margin:0;font-size:14px;color:#E6DCC8}
+.warn-card .btn{grid-column:2;justify-self:start;margin-top:4px}
+dl{margin:8px 0 0;display:grid;grid-template-columns:auto 1fr auto;align-items:center}
+dl>div{display:contents}
+dt,dd{border-bottom:1px solid var(--line);min-height:44px;display:flex;align-items:center}
+dl>div:last-child dt,dl>div:last-child dd{border-bottom:none}
+dt{gap:10px;font-size:15px;color:var(--text-2);padding-right:16px}
+dd{margin:0;font-size:17px}
+dd.act{justify-content:flex-end}
+.mono{font-family:var(--mono)}
+.token{color:var(--cream);letter-spacing:1.5px;font-size:19px}
+.conn-note{margin:0;padding-top:8px;font-size:14px;color:var(--text-2)}
+.icon-btn{min-width:44px;min-height:44px;border:none;background:transparent;border-radius:12px;display:grid;place-items:center;color:var(--text-2)}
+
+
+/* portrait */
+.app[data-orient=port]{width:800px;height:1280px}
+[data-orient=port] .grid{grid-template-columns:1fr;grid-template-rows:none;grid-template-areas:"estado" "mic" "gain" "fx" "conn"}
+[data-orient=port] .mute{min-height:104px}
+[data-orient=port] dl{grid-template-columns:auto 1fr auto}
+
+/* review chrome */
+.review{position:fixed;left:50%;top:10px;transform:translateX(-50%);z-index:50;font-size:14px}
+.review-toggle{min-height:40px;padding:0 14px;border-radius:20px;border:1px dashed #C9B8FF;background:#241F38;color:#E4DBFF;font-weight:600}
+.review-panel{position:absolute;left:50%;transform:translateX(-50%);top:48px;width:380px;max-height:calc(100vh - 72px);overflow:auto;background:#1B1730;border:1px dashed #C9B8FF;
+  border-radius:16px;padding:14px 16px;color:#ECE7FF}
+body.port .review{left:12px;top:auto;bottom:12px;transform:none}
+body.port .review-panel{left:0;top:auto;bottom:48px;transform:none}
+.review-panel h3{margin:12px 0 6px;font-size:13px;letter-spacing:.5px;text-transform:uppercase;color:#C9B8FF}
+.review-panel fieldset{border:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 12px}
+.review-panel legend{font-size:13px;letter-spacing:.5px;text-transform:uppercase;color:#C9B8FF;margin-bottom:4px;padding:0}
+.review-panel label{display:flex;align-items:center;gap:6px;min-height:32px}
+.review-panel ul{margin:0;padding-left:18px}
+.review-panel li{margin:3px 0;line-height:1.35}
+.review-panel .tag{margin:0;font-size:13px;color:#C9B8FF}
+.review-panel button{min-height:36px;margin-top:8px;padding:0 12px;border-radius:18px;border:1px solid #C9B8FF;background:#2E2750;color:#ECE7FF}
+
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{transition-duration:0ms !important;animation:none !important}
+  .flash{box-shadow:0 0 0 4px rgba(247,223,192,.7)}
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="mico-mark" viewBox="0 0 512 512">
+      <path fill="#B8733A" d="M24,238 A58,58 0 1,1 140,238 A58,58 0 1,1 24,238 Z"/>
+      <path fill="#96562C" d="M55,238 A37,37 0 1,1 129,238 A37,37 0 1,1 55,238 Z"/>
+      <path fill="#B8733A" d="M110,245 A140,148 0 1,1 390,245 A140,148 0 1,1 110,245 Z"/>
+      <path fill="#F7DFC0" d="M132,228 A60,60 0 1,1 252,228 A60,60 0 1,1 132,228 Z M248,228 A60,60 0 1,1 368,228 A60,60 0 1,1 248,228 Z M160,318 A90,64 0 1,1 340,318 A90,64 0 1,1 160,318 Z"/>
+      <path fill="#2A1810" d="M188,248 A16,16 0 1,1 220,248 A16,16 0 1,1 188,248 Z M280,248 A16,16 0 1,1 312,248 A16,16 0 1,1 280,248 Z"/>
+      <path fill="none" stroke="#B8733A" stroke-width="8" stroke-linecap="round" d="M227,326 Q250,342 274,321"/>
+      <path fill="none" stroke="#16C2B4" stroke-width="13" stroke-linecap="round" d="M407.08,201.47 A36,36 0 0,1 407.08,262.53"/>
+      <path fill="none" stroke="#16C2B4" stroke-width="13" stroke-linecap="round" d="M421.91,177.72 A64,64 0 0,1 421.91,286.28"/>
+      <path fill="none" stroke="#16C2B4" stroke-width="13" stroke-linecap="round" d="M436.75,153.98 A92,92 0 0,1 436.75,310.02"/>
+    </symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8"/></symbol>
+    <symbol id="i-mic-off" viewBox="0 0 24 24"><path d="M3 3l18 18M15 10V6a3 3 0 0 0-5.7-1.3M9 9v2a3 3 0 0 0 4.9 2.3M5 11a7 7 0 0 0 11.5 5.4M19 11a7 7 0 0 1-.6 2.8M12 18v3M8 21h8"/></symbol>
+    <symbol id="i-ns" viewBox="0 0 24 24"><path d="M2 12h2l2-5 2 10 2-7 2 2h10"/></symbol>
+    <symbol id="i-agc" viewBox="0 0 24 24"><path d="M3 19l5-14 5 14M5.2 13h5.6M19 4v16M16 7l3-3 3 3M16 17l3 3 3-3"/></symbol>
+    <symbol id="i-aec" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3z"/><path d="M16 9.5a4 4 0 0 1 0 5M18.5 7a7.5 7.5 0 0 1 0 10"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+    <symbol id="i-reset" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v5h5"/></symbol>
+    <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M12 19.5h.01"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></symbol>
+    <symbol id="i-usb" viewBox="0 0 24 24"><path d="M12 3v14M9 6l3-3 3 3M12 13l-5-3V8M12 11l5-3V6"/><circle cx="12" cy="19" r="2"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/></symbol>
+    <symbol id="i-port" viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="2"/><path d="M8 10v4M12 10v4M16 10v4"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+    <symbol id="i-battery" viewBox="0 0 24 24"><rect x="2" y="7" width="17" height="10" rx="2"/><path d="M22 11v2M6 10v4"/></symbol>
+    <symbol id="i-pc" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></symbol>
+    <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M3 12h4l2-6 4 12 2-6h6"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
+    <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6"/></symbol>
+  </defs>
+</svg>
+
+<main class="app" id="app" data-orient="land" data-svc="streaming" data-mute="false" data-android="false" aria-label="Mico">
+  <header class="top">
+    <div class="brand"><svg aria-hidden="true"><use href="#mico-mark"/></svg><div><b>Mico</b><small>Micrófono de la tablet para tu PC</small></div></div>
+    <div class="spacer"></div>
+    <button class="svc" id="svc" role="switch" aria-checked="true" aria-labelledby="svc-l">
+      <span class="lbl" id="svc-l">Servicio<small id="svc-sub">Activo</small></span><span class="sw" aria-hidden="true"></span>
+    </button>
+  </header>
+
+  <div class="grid">
+    <section class="card estado" aria-labelledby="estado-h">
+      <div class="card-head"><h2 id="estado-h"><svg class="i" aria-hidden="true"><use href="#i-pulse"/></svg>Estado</h2>
+        <span class="pill" id="transport">OPUS/UDP</span><span class="pill danger" id="muted-pill" hidden>Silenciado</span></div>
+      <div class="status-line"><span class="dot" aria-hidden="true"></span><span id="status-text" role="status" aria-live="polite"></span>
+        <button class="btn primary" id="start-inline" hidden>Iniciar</button></div>
+      <p class="status-help" id="status-help"></p>
+      <div class="meter-wrap">
+        <span class="k" id="meter-l">Nivel</span>
+        <div class="meter" id="meter" role="img" aria-labelledby="meter-l meter-desc"></div>
+        <span class="clip" id="clip"><i aria-hidden="true"></i>Saturación</span>
+      </div>
+      <div class="scale" aria-hidden="true"><span class="k" style="visibility:hidden">Nivel</span><div id="scale"></div><span style="min-width:96px"></span></div>
+      <span class="sr" id="meter-desc">Medidor de nivel de entrada después de la ganancia</span>
+    </section>
+
+    <section class="mic" aria-label="Silencio">
+      <button class="mute" id="mute" role="switch" aria-checked="false" aria-labelledby="mute-title" aria-describedby="mute-sub">
+        <span class="ic"><svg class="i on" aria-hidden="true"><use href="#i-mic"/></svg><svg class="i off" aria-hidden="true"><use href="#i-mic-off"/></svg></span>
+        <span class="t"><b id="mute-title">Silenciar micrófono</b><small id="mute-sub">Micrófono abierto: la PC recibe tu voz.</small></span>
+        <span class="sw" aria-hidden="true"></span>
+      </button>
+    </section>
+
+    <section class="card gain" id="gain-card" aria-labelledby="gain-h">
+      <div class="card-head"><h2 id="gain-h"><svg class="i" aria-hidden="true"><use href="#i-sliders"/></svg>Ganancia</h2>
+        <span class="pc-tag" id="tag-gain"><svg class="i" aria-hidden="true"><use href="#i-pc"/></svg>Cambiado desde la PC</span>
+        <div class="gain-val"><output id="gain-out" for="gain">+6</output><small>dB</small></div></div>
+      <div class="gain-row">
+        <button class="sq" id="minus" aria-label="Bajar 1 dB"><svg class="i" aria-hidden="true"><use href="#i-minus"/></svg></button>
+        <div class="range-wrap">
+          <input type="range" id="gain" min="-30" max="30" step="1" value="6" aria-labelledby="gain-h" aria-valuetext="+6 dB">
+          <div class="ticks" aria-hidden="true" id="ticks"></div>
+        </div>
+        <button class="sq" id="plus" aria-label="Subir 1 dB"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button>
+      </div>
+      <div class="gain-foot"><p>Se aplica en la tablet antes de enviar. Si se enciende «Saturación», bajala.</p>
+        <button class="btn" id="reset"><svg class="i" aria-hidden="true"><use href="#i-reset"/></svg>Volver a 0 dB</button></div>
+    </section>
+
+    <section class="card fx" aria-labelledby="fx-h">
+      <div class="card-head"><h2 id="fx-h"><svg class="i" aria-hidden="true"><use href="#i-sparkle"/></svg>Efectos de Android</h2>
+        <span class="pc-tag" id="tag-fx"><svg class="i" aria-hidden="true"><use href="#i-pc"/></svg>Cambiado desde la PC</span></div>
+      <div class="tiles">
+        <button class="tile" role="switch" data-fx="ns" aria-checked="false" aria-labelledby="n-ns" aria-describedby="d-ns st-ns">
+          <span class="top-row"><span class="ic"><svg class="i" aria-hidden="true"><use href="#i-ns"/></svg></span><span class="sw" aria-hidden="true"></span></span>
+          <b id="n-ns">Supresión de ruido</b><small id="d-ns">Baja el ruido de fondo constante</small><span class="state" id="st-ns"></span></button>
+        <button class="tile" role="switch" data-fx="agc" aria-checked="false" aria-labelledby="n-agc" aria-describedby="d-agc st-agc">
+          <span class="top-row"><span class="ic"><svg class="i" aria-hidden="true"><use href="#i-agc"/></svg></span><span class="sw" aria-hidden="true"></span></span>
+          <b id="n-agc">Ganancia automática</b><small id="d-agc">Nivela tu volumen solo</small><span class="state" id="st-agc"></span></button>
+        <button class="tile" role="switch" data-fx="aec" aria-checked="false" aria-labelledby="n-aec" aria-describedby="d-aec st-aec">
+          <span class="top-row"><span class="ic"><svg class="i" aria-hidden="true"><use href="#i-aec"/></svg></span><span class="sw" aria-hidden="true"></span></span>
+          <b id="n-aec">Cancelación de eco</b><small id="d-aec">Quita lo que suena por el parlante de la tablet</small><span class="state" id="st-aec"></span></button>
+      </div>
+    </section>
+
+    <section class="card conn" aria-labelledby="conn-h">
+      <div class="card-head"><h2 id="conn-h"><svg class="i" aria-hidden="true"><use href="#i-link"/></svg>Conexión</h2></div>
+      <div class="warn-card" id="battery">
+        <svg class="i" aria-hidden="true"><use href="#i-battery"/></svg><b>Android puede cortar Mico en segundo plano</b>
+        <p>Con Moonlight al frente, el ahorro de batería puede detener el micrófono.</p>
+        <button class="btn warn" id="battery-btn">Permitir uso en segundo plano</button>
+      </div>
+      <dl>
+        <div><dt><svg class="i" aria-hidden="true"><use href="#i-key"/></svg>Token</dt><dd class="mono token">hq7m xt4w kr2p</dd>
+          <dd class="act"><button class="icon-btn" id="copy" aria-label="Copiar token"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg></button></dd></div>
+        <div><dt><svg class="i" aria-hidden="true"><use href="#i-port"/></svg>Puerto</dt><dd class="mono">28200</dd><dd></dd></div>
+        <div><dt><svg class="i" aria-hidden="true"><use href="#i-wifi"/></svg>Red local</dt><dd class="mono">192.168.1.42</dd><dd></dd></div>
+        <div><dt><svg class="i" aria-hidden="true"><use href="#i-globe"/></svg>Tailscale</dt><dd class="mono">100.88.14.7</dd><dd></dd></div>
+        <div><dt><svg class="i" aria-hidden="true"><use href="#i-usb"/></svg>USB</dt><dd>Con adb, sin token</dd><dd></dd></div>
+      </dl>
+      <p class="conn-note" id="copy-note" role="status" aria-live="polite">La PC pide el token solo por red local o Tailscale.</p>
+    </section>
+  </div>
+</main>
+
+<div class="review">
+  <button class="review-toggle" id="rv-toggle" aria-expanded="false" aria-controls="rv-panel">Revisión: estados · vertical · motion</button>
+  <section class="review-panel" id="rv-panel" hidden aria-label="Panel de revisión del diseño">
+    <p class="tag">Panel de revisión. No es parte de la app.</p>
+    <h3>02 · Tablero</h3>
+    <p class="tag" style="color:#ECE7FF">Todo a la vista en tarjetas, con medidor y saturación para ajustar la ganancia de oído y de vista.</p>
+    <fieldset id="rv-state"><legend>Estado</legend>
+      <label><input type="radio" name="st" value="streaming" checked> Transmitiendo</label>
+      <label><input type="radio" name="st" value="waiting"> Esperando a la PC</label>
+      <label><input type="radio" name="st" value="muted"> Silenciado</label>
+      <label><input type="radio" name="st" value="android"> Silenciado por Android</label>
+      <label><input type="radio" name="st" value="stopped"> Detenido</label>
+    </fieldset>
+    <fieldset id="rv-orient"><legend>Orientación</legend>
+      <label><input type="radio" name="or" value="land" checked> Horizontal 1280×800</label>
+      <label><input type="radio" name="or" value="port"> Vertical 800×1280</label>
+    </fieldset>
+    <label><input type="checkbox" id="rv-battery" checked> Falta exención de batería</label>
+    <button id="rv-pc">Simular cambio desde la PC</button>
+    <p class="tag">Ganancia automática figura como no disponible, igual que en tu tablet. «Cancelación de eco» nunca se tocó: sigue a Android.</p>
+    <h3>Motion</h3>
+    <ul>
+      <li>Medidor: segmentos sin interpolación, ~15 fps (postOnAnimation solo con la app visible); el pico queda 1 s y cae en 300 ms.</li>
+      <li>Silenciar: color de la tarjeta 160 ms (ArgbEvaluator); ícono mic → mic tachado 200 ms (AnimatedVectorDrawable).</li>
+      <li>Switches: el pulgar se desliza en 150 ms (Switch nativo).</li>
+      <li>Ganancia con ±, 0 dB o PC: el pulgar viaja en 180 ms (ObjectAnimator sobre progress). Al arrastrar, directo.</li>
+      <li>Cambio desde la PC: la tarjeta late 2 veces (600 ms); la etiqueta «Cambiado desde la PC» entra 200 ms, queda 3 s, sale 200 ms.</li>
+      <li>Aviso de batería: entra y sale con LayoutTransition, 200 ms.</li>
+      <li>«Esperando a la PC»: punto alpha 1→0,4, 1200 ms en bucle.</li>
+      <li>Movimiento reducido: sin bucles ni recorridos; el medidor sigue funcionando porque es información.</li>
+    </ul>
+    <h3>Cómo se construye</h3>
+    <ul>
+      <li>GridLayout en horizontal; res/layout-port con LinearLayout vertical dentro de un ScrollView.</li>
+      <li>Medidor: View propia que dibuja 32 rectángulos (drawRect) a partir del pico de cada bloque de 20 ms.</li>
+      <li>Ganancia: SeekBar con layer-list; switches: android.widget.Switch con tint.</li>
+    </ul>
+  </section>
+</div>
+
+<script>
+(function(){
+const $=s=>document.querySelector(s), $$=s=>document.querySelectorAll(s);
+const reduce=matchMedia('(prefers-reduced-motion: reduce)');
+const app=$('#app');
+const S={svc:'streaming',silenced:false,mute:false,gain:6,ns:true,agc:false,aec:false,
+  explicit:new Set(['ns','agc']),has:{ns:true,agc:false,aec:true},battery:false,transport:'OPUS/UDP',
+  orient:innerHeight>innerWidth?'port':'land'};
+const fmt=v=>v>0?'+'+v:v<0?'−'+(-v):'0';
+
+/* meter + scale (-60..0 dBFS) */
+const SEG=32, meter=$('#meter');
+for(let i=0;i<SEG;i++){const d=document.createElement('div');const db=-60+60*(i+1)/SEG;d.className='seg'+(db>-3?' r':db>-12?' y':'');meter.appendChild(d);}
+const segs=[...meter.children];
+$('#scale').innerHTML=[-60,-40,-20,-12,-6,0].map(d=>`<span style="left:${(d+60)/60*100}%">${d===0?'0 dB':d}</span>`).join('');
+$('#ticks').innerHTML=[-30,-20,-10,0,10,20,30].map(v=>`<span style="left:${(v+30)/60*100}%">${fmt(v)}</span>`).join('');
+const note=document.createElement('div');note.className='meter-note';meter.appendChild(note);
+
+function statusText(){
+  if(S.svc==='stopped') return 'Detenido';
+  if(S.svc==='waiting') return 'Esperando a la PC (puerto 28200)';
+  if(S.silenced) return 'Micrófono silenciado por Android (otra app lo usa o falta permiso)';
+  return 'Transmitiendo a la PC ('+S.transport+')';
+}
+function render(){
+  const android=S.svc==='streaming'&&S.silenced;
+  Object.assign(app.dataset,{svc:S.svc,mute:S.mute,android,orient:S.orient});
+  $('#status-text').textContent=statusText();
+  $('#start-inline').hidden=S.svc!=='stopped';
+  $('#transport').hidden=S.svc!=='streaming';
+  $('#muted-pill').hidden=!S.mute;
+  $('#status-help').textContent=
+    S.svc==='stopped'?'Iniciá el servicio para que la PC pueda conectarse.':
+    S.svc==='waiting'?'Abrí mico-bridge en la PC. Los ajustes ya quedan listos.':
+    android?'Cerrá la app que usa el micrófono; Mico se recupera solo.':
+    S.mute?'La PC recibe silencio. El medidor muestra lo que entra al micrófono.':'';
+  note.hidden=S.svc==='streaming'&&!S.silenced;
+  note.textContent=S.svc==='streaming'?'Android entrega silencio':'Sin transmisión: el nivel aparece cuando se conecte la PC';
+  $('#svc').setAttribute('aria-checked',S.svc!=='stopped'); $('#svc-sub').textContent=S.svc==='stopped'?'Detenido':'Activo';
+  const m=$('#mute'); m.setAttribute('aria-checked',S.mute);
+  $('#mute-sub').textContent=S.mute?'Silenciado: no sale audio de la tablet. Tocá para volver a transmitir.':'Micrófono abierto: la PC recibe tu voz.';
+  const r=$('#gain'); r.value=S.gain; r.setAttribute('aria-valuetext',fmt(S.gain).replace('−','-')+' dB');
+  const p=(S.gain+30)/60*100, lo=Math.min(p,50), hi=Math.max(p,50);
+  r.style.setProperty('--track',`linear-gradient(90deg,#3A4B60 ${lo}%,var(--teal) ${lo}%,var(--teal) ${hi}%,#3A4B60 ${hi}%)`);
+  $('#gain-out').textContent=fmt(S.gain);
+  $('#reset').setAttribute('aria-disabled',S.gain===0);
+  $$('.tile').forEach(t=>{
+    const k=t.dataset.fx, st=$('#st-'+k), sw=t.querySelector('.sw');
+    if(!S.has[k]){t.setAttribute('aria-disabled','true');t.setAttribute('aria-checked','false');st.textContent='No disponible en esta tablet';return;}
+    t.removeAttribute('aria-disabled');
+    const ex=S.explicit.has(k); t.setAttribute('aria-checked',ex&&S[k]); sw.classList.toggle('neutral',!ex);
+    st.textContent=!ex?'Según Android':S[k]?'Activado':'Desactivado';
+  });
+  $('#battery').hidden=S.battery;
+  fit();
+}
+
+/* controls */
+$('#mute').onclick=()=>{S.mute=!S.mute;render();};
+const setGain=v=>{v=Math.max(-30,Math.min(30,Math.round(v)));if(v!==S.gain){S.gain=v;render();}};
+$('#gain').oninput=e=>setGain(+e.target.value);
+$('#plus').onclick=()=>setGain(S.gain+1);
+$('#minus').onclick=()=>setGain(S.gain-1);
+$('#reset').onclick=()=>setGain(0);
+$$('.tile').forEach(t=>t.onclick=()=>{const k=t.dataset.fx;if(!S.has[k])return;S[k]=S.explicit.has(k)?!S[k]:true;S.explicit.add(k);render();});
+$('#svc').onclick=$('#start-inline').onclick=()=>{S.svc=S.svc==='stopped'?'waiting':'stopped';S.silenced=false;syncRadios();render();};
+$('#battery-btn').onclick=()=>{S.battery=true;$('#rv-battery').checked=false;render();};
+$('#copy').onclick=()=>{$('#copy-note').textContent='Token copiado.';setTimeout(()=>$('#copy-note').textContent='La PC pide el token solo por red local o Tailscale.',2500);};
+
+/* external change */
+let pcTurn=0;
+function mark(card,tag){
+  card.classList.remove('flash');void card.offsetWidth;card.classList.add('flash');
+  if(tag){tag.classList.add('show');clearTimeout(tag._t);tag._t=setTimeout(()=>tag.classList.remove('show'),3000);}
+  setTimeout(()=>card.classList.remove('flash'),reduce.matches?1500:650);
+}
+$('#rv-pc').onclick=()=>{
+  if(pcTurn++%2===0){S.gain=Math.min(30,S.gain+3);render();mark($('#gain-card'),$('#tag-gain'));}
+  else{S.ns=!S.ns;S.explicit.add('ns');render();mark($('.tile[data-fx=ns]'),$('#tag-fx'));}
+};
+
+/* simulated speech level */
+let lv=0,peak=0,peakT=0,last=0;
+function speech(t){
+  const phrase=Math.sin(t/1700)+0.4*Math.sin(t/610);
+  if(phrase<-0.25) return 0.08*Math.random();
+  return Math.min(1,(Math.abs(Math.sin(t/140))*0.45+0.3)*(0.8+Math.random()*0.3));
+}
+function loop(t){
+  if(t-last>66){
+    last=t;
+    const live=S.svc==='streaming'&&!S.silenced, target=live?speech(t):0;
+    lv+=(target-lv)*(target>lv?0.6:0.25);
+    /* input around -40..-10 dBFS, plus gain */
+    const db=live?(-60+lv*50+S.gain):-90, n=Math.max(0,Math.min(SEG,Math.round((db+60)/60*SEG)));
+    if(n>=peak){peak=n;peakT=t;} else if(t-peakT>1000) peak=Math.max(n,peak-1);
+    segs.forEach((s,i)=>{s.classList.toggle('on',i<n);s.classList.toggle('peak',i===peak-1&&peak>n);});
+    $('#clip').classList.toggle('on',live&&!S.mute&&db>-1);
+  }
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+/* review chrome */
+function fit(){const port=S.orient==='port',w=port?800:1280,h=port?1280:800,s=Math.min(innerWidth/w,innerHeight/h);document.body.classList.toggle('port',port);app.style.transform=`translate(-50%,-50%) scale(${s})`;}
+addEventListener('resize',fit);
+const PRE={streaming:{svc:'streaming',silenced:false,mute:false},waiting:{svc:'waiting',silenced:false,mute:false},
+  muted:{svc:'streaming',silenced:false,mute:true},android:{svc:'streaming',silenced:true,mute:false},stopped:{svc:'stopped',silenced:false,mute:false}};
+function syncRadios(){const cur=S.svc==='stopped'?'stopped':S.svc==='waiting'?'waiting':S.silenced?'android':S.mute?'muted':'streaming';$$('#rv-state input').forEach(i=>i.checked=i.value===cur);}
+$$('#rv-state input').forEach(i=>i.onchange=()=>{Object.assign(S,PRE[i.value]);render();});
+$$('#rv-orient input').forEach(i=>{i.checked=i.value===S.orient;i.onchange=()=>{S.orient=i.value;render();};});
+$('#rv-battery').onchange=e=>{S.battery=!e.target.checked;render();};
+$('#rv-toggle').onclick=()=>{const p=$('#rv-panel'),open=p.hidden;p.hidden=!open;$('#rv-toggle').setAttribute('aria-expanded',open);};
+render();
+})();
+</script>
+</body>
+</html>
