@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <path fill="#B8733A" d="M24,238 A58,58 0 1,1 140,238 A58,58 0 1,1 24,238 Z"/>
+  <path fill="#96562C" d="M55,238 A37,37 0 1,1 129,238 A37,37 0 1,1 55,238 Z"/>
+  <path fill="#B8733A" d="M110,245 A140,148 0 1,1 390,245 A140,148 0 1,1 110,245 Z"/>
+  <path fill="#F7DFC0" d="M132,228 A60,60 0 1,1 252,228 A60,60 0 1,1 132,228 Z M248,228 A60,60 0 1,1 368,228 A60,60 0 1,1 248,228 Z M160,318 A90,64 0 1,1 340,318 A90,64 0 1,1 160,318 Z"/>
+  <path fill="#2A1810" d="M188,248 A16,16 0 1,1 220,248 A16,16 0 1,1 188,248 Z M280,248 A16,16 0 1,1 312,248 A16,16 0 1,1 280,248 Z"/>
+  <path fill="#B8733A" d="M232.07,291.00 A8,5 -30 1,1 245.93,283.00 A8,5 -30 1,1 232.07,291.00 Z M254.07,283.00 A8,5 30 1,1 267.93,291.00 A8,5 30 1,1 254.07,283.00 Z"/>
+  <path fill="none" stroke="#B8733A" stroke-width="8" stroke-linecap="round" d="M227,326 Q250,342 274,321"/>
+  <path fill="none" stroke="#16C2B4" stroke-width="13" stroke-linecap="round" d="M407.08,201.47 A36,36 0 0,1 407.08,262.53"/>
+  <path fill="none" stroke="#16C2B4" stroke-width="13" stroke-linecap="round" d="M421.91,177.72 A64,64 0 0,1 421.91,286.28"/>
+  <path fill="none" stroke="#16C2B4" stroke-width="13" stroke-linecap="round" d="M436.75,153.98 A92,92 0 0,1 436.75,310.02"/>
+</svg>

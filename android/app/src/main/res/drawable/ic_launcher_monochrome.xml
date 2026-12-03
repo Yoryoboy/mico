@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated from branding/ (see branding/README.md). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:translateX="17.170"
+        android:translateY="18.475"
+        android:scaleX="0.145"
+        android:scaleY="0.145">
+        <path android:fillColor="#FFFFFFFF" android:pathData="M110,245 A140,148 0 1,1 390,245 A140,148 0 1,1 110,245 Z M24,238 A58,58 0 1,1 140,238 A58,58 0 1,1 24,238 Z M188,248 A16,16 0 1,0 220,248 A16,16 0 1,0 188,248 Z M280,248 A16,16 0 1,0 312,248 A16,16 0 1,0 280,248 Z" />
+        <path android:strokeColor="#FFFFFFFF" android:strokeWidth="13" android:strokeLineCap="round" android:pathData="M407.08,201.47 A36,36 0 0,1 407.08,262.53" />
+        <path android:strokeColor="#FFFFFFFF" android:strokeWidth="13" android:strokeLineCap="round" android:pathData="M421.91,177.72 A64,64 0 0,1 421.91,286.28" />
+        <path android:strokeColor="#FFFFFFFF" android:strokeWidth="13" android:strokeLineCap="round" android:pathData="M436.75,153.98 A92,92 0 0,1 436.75,310.02" />
+    </group>
+</vector>

@@ -261,7 +261,7 @@ class MicService : Service() {
             PendingIntent.FLAG_IMMUTABLE,
         )
         return Notification.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_mic)
+            .setSmallIcon(R.drawable.ic_stat_mico)
             .setContentTitle("Mico")
             .setContentText(text)
             .setContentIntent(pi)
@@ -303,7 +303,7 @@ class MicService : Service() {
         nm.notify(
             ALERT_ID,
             Notification.Builder(this, ALERT_CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_mic)
+                .setSmallIcon(R.drawable.ic_stat_mico)
                 .setContentTitle("Mico se detuvo")
                 .setContentText("Tocá para reactivar el micrófono")
                 .setContentIntent(pi)
