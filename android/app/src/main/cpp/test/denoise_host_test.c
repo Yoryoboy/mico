@@ -1,6 +1,8 @@
 /*
  * Host-side check of Mico's denoiser (mico_denoise.c + vendored RNNoise), built with the
- * system C compiler: see run.sh next to this file. Signals are deterministic.
+ * system C compiler: see run.sh next to this file. The model is the APK's binary asset
+ * (assets/rnnoise/little.rnn, path in argv[1]) loaded the same way the app loads it.
+ * Signals are deterministic.
  *
  * 1. One second of white noise at -20 dBFS RMS: the output RMS must drop >= 10 dB.
  * 2. A voice-like tone plus the same noise must not be silenced. RNNoise keeps speech
@@ -90,14 +92,36 @@ static double out_at(int t) { return (int16_t)(pcm[2 * t] | (pcm[2 * t + 1] << 8
 
 static double db(double energy, int n) { return 10.0 * log10(energy / n / (32768.0 * 32768.0) + 1e-30); }
 
+/* The model asset, read once in main; every denoiser of the run is built from it. */
+static uint8_t *model_blob;
+static size_t model_len;
+
 static void run(void) {
-    MicoDenoise *d = mico_denoise_create();
+    MicoDenoise *d = mico_denoise_create_with_model(model_blob, model_len);
     if (d == NULL) { fprintf(stderr, "create failed\n"); exit(1); }
     /* Same shapes as the app: 10 ms (PCM) chunks, then 20 ms (Opus) chunks. */
     int f = 0, total = LEN / MICO_FRAME;
     for (; f < total / 2; f++) mico_denoise_process(d, pcm + (size_t)f * MICO_FRAME * 2, 1);
     for (; f + 1 < total; f += 2) mico_denoise_process(d, pcm + (size_t)f * MICO_FRAME * 2, 2);
     mico_denoise_destroy(d);
+}
+
+/* Reads a weights blob; NULL when it cannot be read. */
+static uint8_t *read_model(const char *path, long *len) {
+    FILE *f = fopen(path, "rb");
+    if (f == NULL) return NULL;
+    if (fseek(f, 0, SEEK_END) != 0 || (*len = ftell(f)) <= 0 || fseek(f, 0, SEEK_SET) != 0) {
+        fclose(f);
+        return NULL;
+    }
+    uint8_t *buf = malloc((size_t)*len);
+    if (buf == NULL || fread(buf, 1, (size_t)*len, f) != (size_t)*len) {
+        free(buf);
+        fclose(f);
+        return NULL;
+    }
+    fclose(f);
+    return buf;
 }
 
 /* The output lag (samples) that best matches the clean voice. */
@@ -112,8 +136,25 @@ static int delay(void) {
     return best;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
     int ok = 1;
+
+    const char *path = argc > 1 ? argv[1] : "../assets/rnnoise/little.rnn";
+    long len = 0;
+    model_blob = read_model(path, &len);
+    if (model_blob == NULL) {
+        fprintf(stderr, "cannot read the model: %s\n", path);
+        return 1;
+    }
+    model_len = (size_t)len;
+    MicoDenoise *probe = mico_denoise_create_with_model(model_blob, model_len);
+    if (probe == NULL) {
+        fprintf(stderr, "cannot load the model: %s\n", path);
+        free(model_blob);
+        return 1;
+    }
+    mico_denoise_destroy(probe);
+    printf("model: %s, %ld bytes\n", path, len);
 
     fill(0);
     double in_e = 0, out_e = 0;
@@ -149,5 +190,6 @@ int main(void) {
            db(in_e, N / 2), db(out_e, N / 2));
 
     printf(ok ? "PASS\n" : "FAIL\n");
+    free(model_blob);
     return ok ? 0 : 1;
 }

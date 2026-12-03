@@ -1,0 +1,22 @@
+From: Mico <dev@mico.local>
+Subject: [PATCH] Initialize the file field of a model loaded from a buffer.
+
+rnnoise_model_from_buffer() leaves RNNModel.file uninitialized, so
+rnnoise_model_free() calls fclose() on a garbage pointer (a crash as soon as an
+app frees a model it loaded from memory). rnnoise_model_from_file() and
+rnnoise_model_from_filename() both set the field; do the same here.
+
+Mico loads the model with rnnoise_model_from_buffer() (assets/rnnoise/little.rnn),
+so without this fix freeing a denoiser segfaults. This is Mico's own fix, not an
+upstream commit; upstream v0.2 has the bug.
+---
+diff --git a/src/denoise.c b/src/denoise.c
+--- a/src/denoise.c
++++ b/src/denoise.c
+@@ -238,6 +238,7 @@ RNNModel *rnnoise_model_from_buffer(const void *ptr, int len) {
+   model->blob = NULL;
+   model->const_blob = ptr;
+   model->blob_len = len;
++  model->file = NULL;
+   return model;
+ }

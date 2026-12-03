@@ -4,10 +4,23 @@
 
 #include "mico_denoise.h"
 
+/*
+ * Builds a denoiser from `model`, the weights blob read from assets/rnnoise/little.rnn. The
+ * bytes are copied into native memory owned by the handle (see mico_denoise_create_with_model)
+ * and freed by nativeDestroy, so the Java array may be released right away.
+ */
 JNIEXPORT jlong JNICALL
-Java_dev_mico_RnNoise_nativeCreate(JNIEnv *env, jclass cls) {
-    (void)env; (void)cls;
-    return (jlong)(intptr_t)mico_denoise_create();
+Java_dev_mico_RnNoise_nativeCreateWithModel(JNIEnv *env, jclass cls, jbyteArray model) {
+    (void)cls;
+    if (model == NULL) return 0;
+    jsize len = (*env)->GetArrayLength(env, model);
+    if (len <= 0) return 0;
+    jbyte *p = (*env)->GetByteArrayElements(env, model, NULL);
+    if (p == NULL) return 0;
+    MicoDenoise *d = mico_denoise_create_with_model((const uint8_t *)p, (size_t)len);
+    /* JNI_ABORT: the model is read-only, so the array needs no copy back. */
+    (*env)->ReleaseByteArrayElements(env, model, p, JNI_ABORT);
+    return (jlong)(intptr_t)d;
 }
 
 JNIEXPORT void JNICALL

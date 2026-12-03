@@ -240,6 +240,9 @@ object Controls {
     /** Synchronized with [command] so a reload never overwrites a just-acknowledged change. */
     @Synchronized
     fun load(ctx: Context) {
+        // First per-process init point (Activity and Service): the RNNoise model is read
+        // from assets here, so [Effects.available] never reports ns before it was loaded.
+        RnNoise.install(ctx.assets)
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         settings = MicSettings(
             mute = p.getBoolean("mute", false),

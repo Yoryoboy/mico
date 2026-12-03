@@ -34,6 +34,12 @@ android {
         }
     }
 
+    androidResources {
+        // RNNoise's model is read with AssetManager.openFd, which needs it uncompressed.
+        // Deflating it would save only ~100 KB: the weights are mostly high-entropy int8.
+        noCompress += "rnn"
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
