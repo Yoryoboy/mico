@@ -31,6 +31,8 @@ import java.nio.ByteOrder
  * Wire protocol (v1):
  *   client -> "MICO1 <token>\n"  stream request (token optional on loopback)
  *   client -> "MICO1 PAIR\n"     loopback only; server answers "OK <token>\n" and closes
+ *   client -> "MICO1 CTRL <token>\n"  control session (token optional on loopback), see
+ *                                     [control]; does not replace the streaming client
  *   server -> 12-byte header, then raw little-endian PCM forever:
  *     "MICO" | u8 version | u8 channels | u8 bits | u8 reserved | u32 LE sample rate
  *
@@ -48,6 +50,8 @@ class MicService : Service() {
         private const val NOTIF_ID = 1
         private const val ALERT_CHANNEL_ID = "mico_alert"
         private const val ALERT_ID = 2
+        private const val MAX_CONTROL_CLIENTS = 4
+        private const val CONTROL_IDLE_MS = 10 * 60 * 1000
 
         @Volatile var status: String = "Detenido"
             private set
@@ -69,6 +73,9 @@ class MicService : Service() {
     @Volatile private var client: Socket? = null
     private var worker: Thread? = null
     private var streamer: Thread? = null
+    private val controlClients = java.util.concurrent.atomic.AtomicInteger()
+
+    private enum class Hello { STREAM, CONTROL, NONE }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -82,6 +89,7 @@ class MicService : Service() {
             return START_NOT_STICKY
         }
         getSystemService(NotificationManager::class.java).cancel(ALERT_ID)
+        Controls.load(this)
         if (worker == null) {
             running = true
             worker = Thread(::serveLoop, "mico-server").also { it.start() }
@@ -110,9 +118,10 @@ class MicService : Service() {
                 setStatus("Esperando a la PC (puerto $PORT)")
                 while (running) {
                     val s = try { ss.accept() } catch (e: IOException) { break }
-                    if (!handshake(s)) {
-                        closeQuietly(s)
-                        continue
+                    when (handshake(s)) {
+                        Hello.NONE -> { closeQuietly(s); continue }
+                        Hello.CONTROL -> { startControl(s); continue }
+                        Hello.STREAM -> {}
                     }
                     // Replace the current client: on a network link a dead peer may
                     // take minutes to surface as a write error.
@@ -136,26 +145,27 @@ class MicService : Service() {
     }
 
     /**
-     * Reads the client hello and decides. Returns true when the socket should stream;
-     * pairing requests are answered here and return false.
+     * Reads the client hello and decides what the socket is for. Pairing requests are
+     * answered here and return [Hello.NONE].
      */
-    private fun handshake(s: Socket): Boolean {
+    private fun handshake(s: Socket): Hello {
         val remote = s.inetAddress
         val loopback = remote.isLoopbackAddress && s.localAddress.isLoopbackAddress
         if (!loopback && !Net.isPrivateOrTailscale(remote)) {
             Log.w(TAG, "rejected public peer $remote")
-            return false
+            return Hello.NONE
         }
         val line = try {
             s.soTimeout = 3000
             readLine(s, 128)
         } catch (e: IOException) {
             null
-        } ?: return false
+        } ?: return Hello.NONE
         s.soTimeout = 0
         val parts = line.trim().split(" ")
-        if (parts.firstOrNull() != "MICO1") return false
-        val arg = parts.getOrNull(1).orEmpty()
+        if (parts.firstOrNull() != "MICO1") return Hello.NONE
+        val control = parts.getOrNull(1) == "CTRL"
+        val arg = parts.getOrNull(if (control) 2 else 1).orEmpty()
         val token = Token.get(this)
         if (arg == "PAIR") {
             if (loopback) {
@@ -164,16 +174,70 @@ class MicService : Service() {
                 } catch (_: IOException) {}
                 Log.i(TAG, "paired over USB")
             }
-            return false
+            return Hello.NONE
         }
         if (!loopback && !Token.matches(token, arg)) {
             Log.w(TAG, "bad token from $remote")
             try {
                 s.getOutputStream().apply { write("ERR token\n".toByteArray()); flush() }
             } catch (_: IOException) {}
-            return false
+            return Hello.NONE
         }
-        return true
+        return if (control) Hello.CONTROL else Hello.STREAM
+    }
+
+    private fun startControl(s: Socket) {
+        if (controlClients.incrementAndGet() > MAX_CONTROL_CLIENTS) {
+            controlClients.decrementAndGet()
+            try {
+                s.getOutputStream().apply { write("ERR busy\n".toByteArray()); flush() }
+            } catch (_: IOException) {}
+            closeQuietly(s)
+            return
+        }
+        Thread({
+            try {
+                control(s)
+            } finally {
+                closeQuietly(s)
+                controlClients.decrementAndGet()
+            }
+        }, "mico-control").start()
+    }
+
+    /**
+     * Control session: line-based, one reply line per request.
+     *   server -> "STATE mute=0 gain=0 ns=0 agc=0 aec=0 has_ns=1 has_agc=1 has_aec=1" on connect
+     *   client -> "GET"                 -> STATE line
+     *   client -> "SET <key> <value>"   mute|ns|agc|aec 1/0/on/off/toggle, gain -30..30 (dB)
+     *   client -> "STEP gain <delta>"   relative gain in dB, clamped
+     *   server -> STATE line on success, "ERR <reason>" otherwise
+     */
+    private fun control(s: Socket) {
+        Log.i(TAG, "control client ${s.inetAddress}")
+        try {
+            s.soTimeout = CONTROL_IDLE_MS
+            val out = s.getOutputStream()
+            fun reply(line: String) { out.write("$line\n".toByteArray()); out.flush() }
+            reply(Controls.line())
+            while (running) {
+                val line = readLine(s, 128) ?: break
+                val p = line.trim().split(Regex("\\s+"))
+                when {
+                    p.size == 1 && p[0] == "GET" -> reply(Controls.line())
+                    p.size == 3 && (p[0] == "SET" || p[0] == "STEP") -> try {
+                        Controls.command(this, p[0], p[1], p[2])
+                        reply(Controls.line())
+                    } catch (e: IllegalArgumentException) {
+                        reply("ERR ${e.message}")
+                    }
+                    p.size == 1 && p[0] == "QUIT" -> break
+                    else -> reply("ERR comando inválido")
+                }
+            }
+        } catch (e: IOException) {
+            Log.i(TAG, "control client gone: ${e.message}")
+        }
     }
 
     private fun readLine(s: Socket, max: Int): String? {
@@ -213,6 +277,9 @@ class MicService : Service() {
             rec.release()
             return
         }
+        val effects = Effects().also { it.attach(rec.audioSessionId, Controls.settings) }
+        Controls.effects = effects
+        effects.apply(Controls.settings) // a SET may have landed before publishing
         try {
             val out = s.getOutputStream()
             val header = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
@@ -233,7 +300,10 @@ class MicService : Service() {
                     setStatus("Error leyendo micrófono ($n)")
                     break
                 }
-                if (n > 0) out.write(buf, 0, n)
+                if (n > 0) {
+                    Pcm.scale(buf, n, Controls.settings.factor())
+                    out.write(buf, 0, n)
+                }
                 // Android silently feeds zeros when another app takes the mic or we
                 // lost background access; check about once per second.
                 if (Build.VERSION.SDK_INT >= 29 && ++chunks % 100 == 0) {
@@ -250,6 +320,8 @@ class MicService : Service() {
         } catch (e: IOException) {
             Log.i(TAG, "client disconnected: ${e.message}")
         } finally {
+            if (Controls.effects === effects) Controls.effects = null
+            effects.release()
             try { rec.stop() } catch (_: Exception) {}
             rec.release()
         }

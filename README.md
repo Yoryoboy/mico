@@ -20,6 +20,8 @@ foreground service                         (USB via adb, LAN, or Tailscale)
 - `branding/` — logo (a monkey whose ear is a sound wave). `generate.py` writes the
   SVGs and the Android launcher/notification vector drawables from one geometry;
   rerun it with `python3 branding/generate.py` after changing the logo.
+- `desktop/mico-ctl.py` — controls the tablet microphone from the PC (mute, gain,
+  Android noise suppression / automatic gain control / echo cancellation).
 
 ## Build and install the app
 
@@ -56,6 +58,35 @@ When the app is not reachable (killed, tablet rebooted) the bridge opens it thro
 every 30 s, over USB or adb over Wi-Fi (`adb tcpip 5555` once, then
 `adb connect <tablet-ip>:5555`). With `--host`, the adb device matching that host is used.
 
+## Control the tablet from the PC
+
+`mico-ctl.py` opens its own control connection (USB by default, `--host` for
+LAN/Tailscale with the same token), so the audio stream keeps running:
+
+```sh
+desktop/mico-ctl.py                 # show the current state
+desktop/mico-ctl.py mute            # silence the mic on the tablet: no audio leaves it
+desktop/mico-ctl.py unmute
+desktop/mico-ctl.py toggle-mute     # handy for a KDE global shortcut
+desktop/mico-ctl.py gain 6          # tablet gain in dB, -30..30
+desktop/mico-ctl.py gain +3         # relative (+N / -N), clamped to the range
+desktop/mico-ctl.py gain =-6        # absolute negative value
+desktop/mico-ctl.py ns on           # Android noise suppression     (on|off|toggle)
+desktop/mico-ctl.py agc on          # Android automatic gain control
+desktop/mico-ctl.py aec on          # Android acoustic echo cancellation
+desktop/mico-ctl.py --host my-tablet mute
+```
+
+- Settings persist on the tablet (they survive reconnects and restarts) and the app
+  screen shows them.
+- The tablet gain is applied before the audio leaves it; the PipeWire source volume
+  (`pactl set-source-volume mico ...`) still works on top of it.
+- Effects not offered by the tablet show as "no disponible en esta tablet".
+  Echo cancellation only removes what the tablet itself plays (e.g. Moonlight audio
+  on its speaker).
+- Exit code 1 and a message on stderr on errors (bad value, tablet unreachable,
+  rejected token, app too old).
+
 ## Running in the background
 
 The app streams while another app (e.g. Moonlight for Sunshine) is in front: it runs as
@@ -72,6 +103,13 @@ a microphone foreground service (persistent notification).
 Options: `--serial` (several adb devices), `--port` (default 28200),
 `--latency` (PipeWire node latency in ms, default 20), `--token`.
 
+## Tests
+
+```sh
+python3 -m unittest discover -s desktop/tests
+cd android && JAVA_HOME=/usr/lib/jvm/java-21-openjdk ./gradlew testDebugUnitTest
+```
+
 ## Protocol (v1)
 
 1. Client sends `MICO1 <token>\n`. Over loopback (USB) the token is not required.
@@ -79,6 +117,21 @@ Options: `--serial` (several adb devices), `--port` (default 28200),
 2. Server replies with a 12-byte header: `"MICO"`, u8 version, u8 channels, u8 bits,
    u8 reserved, u32 LE sample rate; then raw little-endian PCM.
 3. Bad token: server replies `ERR token\n` and closes.
+
+Control session, on the same port and with the same peer/token rules:
+
+1. Client sends `MICO1 CTRL <token>\n` (token `-` over loopback). It does not replace
+   the streaming client. At most 4 control sessions; extra ones get `ERR busy`.
+2. Server replies with the state line:
+   `STATE mute=0 gain=0 ns=0 agc=0 aec=0 has_ns=1 has_agc=1 has_aec=1`
+   (`has_*`: whether the tablet offers that Android effect).
+3. Requests, one line each, answered with the new `STATE` line or `ERR <reason>`
+   (settings unchanged on error):
+   - `GET`
+   - `SET mute|ns|agc|aec 1|0|on|off|true|false|toggle`
+   - `SET gain <dB>` (-30..30)
+   - `STEP gain <±dB>` (clamped to -30..30)
+   - `QUIT` closes the session (also closed after 10 minutes idle).
 
 ## Security
 
