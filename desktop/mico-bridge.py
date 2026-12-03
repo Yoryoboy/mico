@@ -8,15 +8,23 @@ Transports:
 Network connections need the pairing token shown in the app. Pair once over USB
 with `--pair` (saved to ~/.config/mico/config.json) or pass `--token`.
 
-Then: raw PCM  ->  pw-cat (media.class=Audio/Source)  ->  "Mico (Tablet)".
+Audio: over the network, Opus (~32 kbps) in UDP datagrams, so a flaky link loses a
+few packets (concealed by the decoder) instead of piling up latency like TCP does.
+Over USB, lossless PCM in a TCP stream (adb forward carries only TCP).
+
+Then: PCM  ->  pw-cat (media.class=Audio/Source)  ->  "Mico (Tablet)".
 The virtual source survives tablet disconnects, so apps keep it selected.
-No third-party Python dependencies; needs `pw-cat` (and `adb` for USB/auto-launch).
+No third-party Python dependencies; needs `pw-cat`, libopus (for Opus; ships with
+PipeWire on most distros) and `adb` for USB/auto-launch.
 """
 
 import argparse
+import ctypes
+import ctypes.util
 import fcntl
 import json
 import os
+import select
 import shutil
 import signal
 import socket
@@ -32,7 +40,13 @@ RELAUNCH_EVERY = 30  # seconds between app (re)launch attempts while unreachable
 ACTIVITY = "dev.mico/.MainActivity"
 NODE_NAME = "mico"
 NODE_DESC = "Mico (Tablet)"
-HEADER = struct.Struct("<4sBBBBI")  # magic, version, channels, bits, reserved, rate
+TCP_FRAME = struct.Struct("<HI")  # length (of seq + payload), seq
+UDP_HEADER = struct.Struct("<4sI")  # session tag, seq
+UDP_HELLO = b"MICOU"
+HELLO_EVERY = 1.0  # seconds between UDP keepalives (the tablet gives up after 5 s)
+AUDIO_TIMEOUT = 3.0  # seconds without audio before reconnecting
+MAX_GAP = 5  # lost packets concealed by the decoder; a longer gap just resyncs
+UDP_RETRY = 60  # seconds on TCP before trying UDP again after it failed
 F_SETPIPE_SZ = 1031
 CONFIG = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "mico" / "config.json"
 
@@ -125,12 +139,133 @@ def forward(serial, port):
         raise OSError(f"adb forward falló: {r.stderr.strip()}")
 
 
+# ---------------------------------------------------------------- codecs
+
+def load_opus():
+    """libopus through ctypes, or None when it is not installed."""
+    name = ctypes.util.find_library("opus") or "libopus.so.0"
+    try:
+        lib = ctypes.CDLL(name)
+    except OSError:
+        return None
+    lib.opus_decoder_create.argtypes = [ctypes.c_int32, ctypes.c_int, ctypes.POINTER(ctypes.c_int)]
+    lib.opus_decoder_create.restype = ctypes.c_void_p
+    lib.opus_decode.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int32,
+                                ctypes.POINTER(ctypes.c_int16), ctypes.c_int, ctypes.c_int]
+    lib.opus_decode.restype = ctypes.c_int
+    lib.opus_decoder_destroy.argtypes = [ctypes.c_void_p]
+    lib.opus_decoder_destroy.restype = None
+    return lib
+
+
+class OpusDecoder:
+    """Opus packet -> s16 PCM. `conceal()` synthesizes a lost packet (PLC)."""
+
+    MAX_FRAME = 5760  # samples per channel in a 120 ms packet at 48 kHz
+
+    def __init__(self, rate, channels, lib=None):
+        self.lib = lib or load_opus()
+        if self.lib is None:
+            raise OSError("libopus no está instalada")
+        self.channels = channels
+        err = ctypes.c_int()
+        self.dec = self.lib.opus_decoder_create(rate, channels, ctypes.byref(err))
+        if err.value != 0 or not self.dec:
+            raise OSError(f"opus_decoder_create falló ({err.value})")
+        self.buf = (ctypes.c_int16 * (self.MAX_FRAME * channels))()
+        self.last = rate // 50  # assume 20 ms until the first packet says otherwise
+
+    def _run(self, data, frame):
+        n = self.lib.opus_decode(self.dec, data, len(data) if data else 0, self.buf, frame, 0)
+        if n < 0:
+            return b""  # corrupt packet: skip it
+        return ctypes.string_at(self.buf, n * 2 * self.channels), n
+
+    def decode(self, packet):
+        out = self._run(packet, self.MAX_FRAME)
+        if not out:
+            return b""
+        pcm, self.last = out
+        return pcm
+
+    def conceal(self):
+        out = self._run(None, self.last)
+        return out[0] if out else b""
+
+    def close(self):
+        if self.dec:
+            self.lib.opus_decoder_destroy(self.dec)
+            self.dec = None
+
+
+class PcmDecoder:
+    """Raw s16 PCM payloads; a lost packet becomes silence of the same length."""
+
+    def __init__(self, channels):
+        self.frame = 2 * channels
+        self.last = 0
+
+    def decode(self, packet):
+        packet = packet[:len(packet) - len(packet) % self.frame]
+        self.last = len(packet)
+        return packet
+
+    def conceal(self):
+        return bytes(self.last)
+
+    def close(self):
+        pass
+
+
+class Sequencer:
+    """Turns numbered packets into PCM in order, never waiting for a missing one.
+
+    Late or duplicate packets are dropped: audio stays as close to real time as the
+    link allows. A short gap is concealed by the decoder; a long one just resyncs.
+    """
+
+    def __init__(self, decoder, max_gap=MAX_GAP):
+        self.decoder = decoder
+        self.max_gap = max_gap
+        self.expected = None
+        self.received = self.lost = self.concealed = self.dropped = 0
+
+    def feed(self, seq, payload):
+        out = []
+        if self.expected is not None:
+            ahead = (seq - self.expected) & 0xFFFFFFFF
+            if ahead >= 0x80000000:  # behind what we already played
+                self.dropped += 1
+                return out
+            self.lost += ahead
+            if ahead <= self.max_gap:
+                for _ in range(ahead):
+                    out.append(self.decoder.conceal())
+                self.concealed += ahead
+        self.expected = (seq + 1) & 0xFFFFFFFF
+        self.received += 1
+        out.append(self.decoder.decode(payload))
+        return [pcm for pcm in out if pcm]
+
+    def summary(self):
+        return (f"{self.received} paquetes, {self.lost} perdidos "
+                f"({self.concealed} ocultados), {self.dropped} tardíos")
+
+
 # ---------------------------------------------------------------- protocol
 
-def hello(host, port, arg):
+class Stream:
+    """An accepted v2 session: the TCP control socket plus the negotiated format."""
+
+    def __init__(self, sock, codec, transport, rate, channels, session):
+        self.sock, self.codec, self.transport = sock, codec, transport
+        self.rate, self.channels, self.session = rate, channels, session
+
+
+def hello(host, port, arg, version="MICO2"):
     s = socket.create_connection((host, port), timeout=3)
     s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-    s.sendall(f"MICO1 {arg}\n".encode())
+    s.sendall(f"{version} {arg}\n".encode())
     return s
 
 
@@ -144,22 +279,103 @@ def recv_exact(s, n):
     return data
 
 
-def connect(host, port, token):
-    s = hello(host, port, token or "-")
-    data = recv_exact(s, HEADER.size)
-    if data.startswith(b"ERR"):
+def recv_line(s, limit=128):
+    """One reply line, read byte by byte so the stream after it stays in the socket."""
+    data = b""
+    while len(data) < limit:
+        c = s.recv(1)
+        if not c or c == b"\n":
+            break
+        data += c
+    return data.decode(errors="replace").strip()
+
+
+def connect(host, port, token, codec, transport, kbps):
+    s = hello(host, port, f"{token or '-'} {codec} {transport} {kbps}")
+    try:
+        line = recv_line(s)
+        if line.startswith("ERR token"):
+            raise AuthError("token rechazado por la tablet")
+        if not line:
+            # adb forward accepts even if nothing listens on the device; also a refused
+            # peer, or an app too old for protocol v2.
+            raise ConnectionRefusedError("la app no respondió (¿app desactualizada?)")
+        parts = line.split()
+        if len(parts) != 6 or parts[0] != "OK" or parts[1] not in ("opus", "pcm") \
+                or parts[2] not in ("udp", "tcp"):
+            raise ValueError(f"respuesta inválida: {line!r}")
+        session = bytes.fromhex(parts[5])
+        if len(session) != 8:
+            raise ValueError(f"sesión inválida: {line!r}")
+        s.settimeout(2)
+        return Stream(s, parts[1], parts[2], int(parts[3]), int(parts[4]), session)
+    except BaseException:
         s.close()
-        raise AuthError("token rechazado por la tablet")
-    if len(data) < HEADER.size:
-        # adb forward accepts even if nothing listens on the device; also a refused peer.
-        s.close()
-        raise ConnectionRefusedError("la app no respondió")
-    magic, version, channels, bits, _, rate = HEADER.unpack(data)
-    if magic != b"MICO" or version != 1 or bits != 16:
-        s.close()
-        raise ValueError(f"cabecera inválida: {data!r}")
-    s.settimeout(2)
-    return s, rate, channels
+        raise
+
+
+def pump_tcp(stream, on_packet, stop):
+    """Reads framed packets from the control socket until it closes or stalls."""
+    while not stop():
+        head = recv_exact(stream.sock, TCP_FRAME.size)
+        if len(head) < TCP_FRAME.size:
+            return "closed"
+        length, seq = TCP_FRAME.unpack(head)
+        payload = recv_exact(stream.sock, length - 4)
+        if len(payload) < length - 4:
+            return "closed"
+        on_packet(seq, payload)
+    return "stopped"
+
+
+def pump_udp(stream, port, on_packet, stop, timeout=AUDIO_TIMEOUT):
+    """Receives audio datagrams; keeps telling the tablet where to send them.
+
+    Returns "no_udp" when no datagram ever arrived (UDP blocked on the way),
+    "silent" when they stopped arriving, "closed" when the tablet hung up.
+    """
+    peer = stream.sock.getpeername()
+    u = socket.socket(stream.sock.family, socket.SOCK_DGRAM)
+    try:
+        u.connect((peer[0], port))
+        hello_pkt = UDP_HELLO + stream.session
+        tag = stream.session[:4]
+        last_hello = 0.0
+        last_audio = time.monotonic()
+        got_audio = False
+        while not stop():
+            now = time.monotonic()
+            if now - last_hello >= HELLO_EVERY:
+                last_hello = now
+                try:
+                    u.send(hello_pkt)
+                except OSError:
+                    pass  # network down for now; keep trying
+            if now - last_audio > timeout:
+                return "silent" if got_audio else "no_udp"
+            ready, _, _ = select.select([u, stream.sock], [], [], 0.2)
+            if stream.sock in ready:
+                try:
+                    if not stream.sock.recv(64):
+                        return "closed"
+                except OSError:
+                    return "closed"
+            if u in ready:
+                try:
+                    pkt = u.recv(4096)
+                except OSError:
+                    continue  # e.g. ICMP port unreachable from an earlier hello
+                if len(pkt) < UDP_HEADER.size:
+                    continue
+                pkt_tag, seq = UDP_HEADER.unpack_from(pkt)
+                if pkt_tag != tag:
+                    continue
+                last_audio = time.monotonic()
+                got_audio = True
+                on_packet(seq, pkt[UDP_HEADER.size:])
+        return "stopped"
+    finally:
+        u.close()
 
 
 def pair(serial, port):
@@ -169,7 +385,7 @@ def pair(serial, port):
     forward(serial, port)
     for attempt in range(2):
         try:
-            s = hello("127.0.0.1", port, "PAIR")
+            s = hello("127.0.0.1", port, "PAIR", version="MICO1")
             line = recv_exact(s, 64).decode(errors="replace").strip()
             s.close()
             if line.startswith("OK "):
@@ -242,7 +458,19 @@ def main():
     ap.add_argument("-s", "--serial", help="serial adb de la tablet (si hay más de un dispositivo)")
     ap.add_argument("-p", "--port", type=int, default=PORT)
     ap.add_argument("--latency", type=int, default=20, help="latencia del nodo PipeWire en ms (default 20)")
+    ap.add_argument("--codec", choices=("auto", "opus", "pcm"), default="auto",
+                    help="auto: Opus por red, PCM sin compresión por USB")
+    ap.add_argument("--transport", choices=("auto", "udp", "tcp"), default="auto",
+                    help="auto: UDP por red (cae a TCP si UDP no pasa), TCP por USB")
+    ap.add_argument("--bitrate", type=int, default=32, help="bitrate Opus en kbps (default 32)")
     args = ap.parse_args()
+    if not 6 <= args.bitrate <= 256:
+        ap.error("--bitrate debe estar entre 6 y 256 kbps")
+    if args.transport == "udp" and not args.host:
+        ap.error("--transport udp necesita --host (adb forward sólo lleva TCP)")
+    opus = load_opus()
+    if args.codec == "opus" and opus is None:
+        ap.error("--codec opus necesita libopus (paquete opus)")
 
     cfg = load_config()
     if args.pair:
@@ -272,6 +500,12 @@ def main():
     signal.signal(signal.SIGINT, on_signal)
     signal.signal(signal.SIGTERM, on_signal)
 
+    if args.host and args.codec == "auto" and opus is None:
+        log("Aviso: libopus no está instalada; se usará PCM sin compresión.")
+    codec = args.codec if args.codec != "auto" else ("opus" if args.host and opus else "pcm")
+    transport = args.transport if args.transport != "auto" else ("udp" if args.host else "tcp")
+    udp_off_until = 0.0  # after UDP failed in auto mode, use TCP until this time
+
     source = None
     last_launch = 0.0
     quiet = False  # avoid repeating the same waiting message every retry
@@ -290,7 +524,8 @@ def main():
                 forward(serial, args.port)
                 host = "127.0.0.1"
             try:
-                sock, rate, channels = connect(host, args.port, token)
+                use = "tcp" if time.monotonic() < udp_off_until else transport
+                stream = connect(host, args.port, token, codec, use, args.bitrate)
             except AuthError as e:
                 log(f"{e}. Emparejá con --pair o revisá --token.")
                 time.sleep(5)
@@ -310,31 +545,44 @@ def main():
                 continue
             quiet = False
 
-            if source is None or not source.alive() or (source.rate, source.channels) != (rate, channels):
+            fmt = (stream.rate, stream.channels)
+            if source is None or not source.alive() or (source.rate, source.channels) != fmt:
                 if source:
                     source.close()
-                source = Source(rate, channels, args.latency)
-            log(f"Conectado a {host}: transmitiendo audio de la tablet")
-            frame = 2 * channels
-            pending = b""
+                source = Source(stream.rate, stream.channels, args.latency)
+            if stream.codec == "opus":
+                decoder = OpusDecoder(stream.rate, stream.channels, opus)
+                label = f"Opus {args.bitrate} kbps"
+            else:
+                decoder = PcmDecoder(stream.channels)
+                label = "PCM"
+            seqr = Sequencer(decoder)
+
+            def on_packet(seq, payload):
+                for pcm in seqr.feed(seq, payload):
+                    source.write(pcm)
+
+            log(f"Conectado a {host}: audio {label} por {stream.transport.upper()}")
+            reason = "closed"
             try:
-                while not stop:
-                    data = sock.recv(4000)  # + remainder stays <= PIPE_BUF (atomic writes)
-                    if not data:
-                        break
-                    # Hand only whole frames to pw-cat so a dropped chunk never
-                    # misaligns the sample stream.
-                    pending += data
-                    cut = len(pending) - len(pending) % frame
-                    if cut:
-                        source.write(pending[:cut])
-                        pending = pending[cut:]
+                if stream.transport == "udp":
+                    reason = pump_udp(stream, args.port, on_packet, lambda: stop)
+                else:
+                    reason = pump_tcp(stream, on_packet, lambda: stop)
             except BrokenPipeError:
                 log("pw-cat terminó; se recreará la fuente")
             except OSError as e:
                 log(f"Conexión perdida: {e}")
             finally:
-                sock.close()
+                stream.sock.close()
+                decoder.close()
+            if seqr.received:
+                log(f"Sesión: {seqr.summary()}")
+            if reason == "no_udp" and args.transport == "auto":
+                log(f"No llega audio por UDP (¿firewall?); se usa TCP y se reintenta UDP al reconectar pasados {UDP_RETRY} s.")
+                udp_off_until = time.monotonic() + UDP_RETRY
+            elif reason == "silent":
+                log("Se cortó el audio por UDP; reconectando...")
             if not stop:
                 log("Tablet desconectada; reintentando...")
                 time.sleep(1)

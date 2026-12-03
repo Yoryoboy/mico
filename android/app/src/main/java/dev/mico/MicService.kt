@@ -11,28 +11,38 @@ import android.content.pm.ServiceInfo
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import android.util.Log
 import java.io.IOException
+import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.security.MessageDigest
+import java.security.SecureRandom
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
- * Foreground service that listens on [PORT] and streams raw PCM from the microphone
- * to one client. A new client replaces the current one.
+ * Foreground service that listens on [PORT] (TCP control + UDP audio) and streams the
+ * microphone to one client. A new client replaces the current one.
  *
  * Accepted peers: loopback (USB via `adb forward`), local network (private ranges)
  * and Tailscale. Network peers must present the pairing token; public IPs are refused.
  *
- * Wire protocol (v1):
- *   client -> "MICO1 <token>\n"  stream request (token optional on loopback)
- *   client -> "MICO1 PAIR\n"     loopback only; server answers "OK <token>\n" and closes
- *   server -> 12-byte header, then raw little-endian PCM forever:
- *     "MICO" | u8 version | u8 channels | u8 bits | u8 reserved | u32 LE sample rate
+ * Wire protocol v2 (see README):
+ *   client -> "MICO2 <token|-> <opus|pcm> <udp|tcp> <kbps>\n"
+ *   server -> "OK <codec> <transport> <rate> <channels> <session hex16>\n"
+ *   tcp: frames "u16 LE length | u32 LE seq | payload" on the same socket.
+ *   udp: client sends "MICOU" + 8-byte session to UDP [PORT] about once per second;
+ *        server sends datagrams "session[0..4] | u32 LE seq | payload" to that address.
+ *   The stream ends when the TCP socket closes or UDP keepalives stop for 5 s.
+ * Protocol v1 (raw PCM after a 12-byte header) is still served for old bridges:
+ *   client -> "MICO1 <token>\n"; "MICO1 PAIR\n" (loopback only) -> "OK <token>\n".
  *
  * The microphone is only opened while a client is streaming.
  */
@@ -48,6 +58,8 @@ class MicService : Service() {
         private const val NOTIF_ID = 1
         private const val ALERT_CHANNEL_ID = "mico_alert"
         private const val ALERT_ID = 2
+        private const val UDP_HELLO = "MICOU"
+        private const val UDP_TIMEOUT_MS = 5000L
 
         @Volatile var status: String = "Detenido"
             private set
@@ -65,9 +77,31 @@ class MicService : Service() {
         }
     }
 
+    /** One accepted client. v1 clients get raw PCM over TCP. */
+    private class Session(
+        val socket: Socket,
+        val v2: Boolean,
+        var codec: String,
+        val udp: Boolean,
+        val kbps: Int,
+    ) {
+        val id = ByteArray(8).also { SecureRandom().nextBytes(it) }
+        val loopback = socket.inetAddress.isLoopbackAddress
+        @Volatile var closed = false
+        @Volatile var peer: InetSocketAddress? = null
+        @Volatile var lastHello = 0L
+
+        fun close() {
+            closed = true
+            try { socket.close() } catch (_: Exception) {}
+        }
+    }
+
     @Volatile private var server: ServerSocket? = null
-    @Volatile private var client: Socket? = null
+    @Volatile private var udp: DatagramSocket? = null
+    @Volatile private var session: Session? = null
     private var worker: Thread? = null
+    private var udpWorker: Thread? = null
     private var streamer: Thread? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -85,6 +119,7 @@ class MicService : Service() {
         if (worker == null) {
             running = true
             worker = Thread(::serveLoop, "mico-server").also { it.start() }
+            udpWorker = Thread(::udpLoop, "mico-udp").also { it.start() }
         }
         return START_STICKY
     }
@@ -92,10 +127,12 @@ class MicService : Service() {
     override fun onDestroy() {
         running = false
         foreground = false
-        closeQuietly(client)
+        session?.close()
         closeQuietly(server)
+        closeQuietly(udp)
         worker?.interrupt()
         worker = null
+        udpWorker = null
         streamer = null
         setStatus("Detenido")
         super.onDestroy()
@@ -110,20 +147,21 @@ class MicService : Service() {
                 setStatus("Esperando a la PC (puerto $PORT)")
                 while (running) {
                     val s = try { ss.accept() } catch (e: IOException) { break }
-                    if (!handshake(s)) {
+                    val sess = handshake(s)
+                    if (sess == null) {
                         closeQuietly(s)
                         continue
                     }
                     // Replace the current client: on a network link a dead peer may
                     // take minutes to surface as a write error.
-                    closeQuietly(client)
+                    session?.close()
                     streamer?.join(1000)
-                    client = s
+                    session = sess
                     streamer = Thread({
-                        stream(s)
-                        closeQuietly(s)
-                        if (client === s) {
-                            client = null
+                        stream(sess)
+                        sess.close()
+                        if (session === sess) {
+                            session = null
                             if (running) setStatus("Esperando a la PC (puerto $PORT)")
                         }
                     }, "mico-stream").also { it.start() }
@@ -135,45 +173,84 @@ class MicService : Service() {
         }
     }
 
+    /** Receives UDP keepalives and learns where to send the current session's audio. */
+    private fun udpLoop() {
+        try {
+            DatagramSocket(null).use { ds ->
+                ds.reuseAddress = true
+                ds.bind(InetSocketAddress(PORT))
+                udp = ds
+                val buf = ByteArray(64)
+                val p = DatagramPacket(buf, buf.size)
+                val magic = UDP_HELLO.toByteArray(Charsets.US_ASCII)
+                while (running) {
+                    p.length = buf.size
+                    try { ds.receive(p) } catch (e: IOException) { break }
+                    val sess = session ?: continue
+                    if (!sess.udp || p.length != magic.size + 8) continue
+                    if (!buf.copyOfRange(0, magic.size).contentEquals(magic)) continue
+                    // Only the TCP client that owns the session may redirect its audio.
+                    if (p.address != sess.socket.inetAddress) continue
+                    if (!MessageDigest.isEqual(sess.id, buf.copyOfRange(magic.size, magic.size + 8))) continue
+                    sess.peer = InetSocketAddress(p.address, p.port)
+                    sess.lastHello = SystemClock.elapsedRealtime()
+                }
+            }
+        } catch (e: IOException) {
+            Log.e(TAG, "udp error", e)
+        }
+    }
+
     /**
-     * Reads the client hello and decides. Returns true when the socket should stream;
-     * pairing requests are answered here and return false.
+     * Reads the client hello and decides. Returns the session to stream, or null;
+     * pairing requests are answered here and return null.
      */
-    private fun handshake(s: Socket): Boolean {
+    private fun handshake(s: Socket): Session? {
         val remote = s.inetAddress
         val loopback = remote.isLoopbackAddress && s.localAddress.isLoopbackAddress
         if (!loopback && !Net.isPrivateOrTailscale(remote)) {
             Log.w(TAG, "rejected public peer $remote")
-            return false
+            return null
         }
         val line = try {
             s.soTimeout = 3000
             readLine(s, 128)
         } catch (e: IOException) {
             null
-        } ?: return false
+        } ?: return null
         s.soTimeout = 0
         val parts = line.trim().split(" ")
-        if (parts.firstOrNull() != "MICO1") return false
+        val version = parts.firstOrNull()
+        if (version != "MICO1" && version != "MICO2") return null
         val arg = parts.getOrNull(1).orEmpty()
         val token = Token.get(this)
         if (arg == "PAIR") {
             if (loopback) {
-                try {
-                    s.getOutputStream().apply { write("OK $token\n".toByteArray()); flush() }
-                } catch (_: IOException) {}
+                reply(s, "OK $token\n")
                 Log.i(TAG, "paired over USB")
             }
-            return false
+            return null
         }
         if (!loopback && !Token.matches(token, arg)) {
             Log.w(TAG, "bad token from $remote")
-            try {
-                s.getOutputStream().apply { write("ERR token\n".toByteArray()); flush() }
-            } catch (_: IOException) {}
-            return false
+            reply(s, "ERR token\n")
+            return null
         }
-        return true
+        if (version == "MICO1") return Session(s, v2 = false, codec = "pcm", udp = false, kbps = 0)
+        val codec = parts.getOrNull(2)
+        val transport = parts.getOrNull(3)
+        val kbps = parts.getOrNull(4)?.toIntOrNull() ?: 32
+        if (codec !in setOf("opus", "pcm") || transport !in setOf("udp", "tcp")) {
+            reply(s, "ERR proto\n")
+            return null
+        }
+        return Session(s, v2 = true, codec = codec!!, udp = transport == "udp", kbps = kbps.coerceIn(6, 256))
+    }
+
+    private fun reply(s: Socket, text: String) {
+        try {
+            s.getOutputStream().apply { write(text.toByteArray()); flush() }
+        } catch (_: IOException) {}
     }
 
     private fun readLine(s: Socket, max: Int): String? {
@@ -188,15 +265,32 @@ class MicService : Service() {
         return null
     }
 
-    private fun stream(s: Socket) {
-        Log.i(TAG, "client ${s.inetAddress}")
+    private fun stream(sess: Session) {
+        val s = sess.socket
+        Log.i(TAG, "client ${s.inetAddress} codec=${sess.codec} udp=${sess.udp}")
         s.tcpNoDelay = true
         s.sendBufferSize = 8192
+
+        var encoder: OpusEncoder? = null
+        if (sess.codec == "opus") {
+            encoder = try {
+                if (OpusEncoder.available(SAMPLE_RATE, CHANNELS)) {
+                    OpusEncoder(SAMPLE_RATE, CHANNELS, sess.kbps * 1000)
+                } else null
+            } catch (e: Exception) {
+                Log.w(TAG, "opus encoder unavailable", e)
+                null
+            }
+            if (encoder == null) sess.codec = "pcm" // the client decodes whatever we announce
+        }
+
         val channelMask = AudioFormat.CHANNEL_IN_MONO
         val encoding = AudioFormat.ENCODING_PCM_16BIT
         val minBuf = AudioRecord.getMinBufferSize(SAMPLE_RATE, channelMask, encoding)
-        // 10 ms chunks keep latency low; internal buffer gives headroom against hiccups.
-        val chunkBytes = SAMPLE_RATE / 100 * CHANNELS * (BITS / 8)
+        // Small chunks keep latency low: 10 ms PCM, 20 ms per Opus packet (its default
+        // frame). The internal buffer gives headroom against hiccups.
+        val frameMs = if (encoder != null) 20 else 10
+        val chunkBytes = SAMPLE_RATE * frameMs / 1000 * CHANNELS * (BITS / 8)
         val rec = try {
             @Suppress("MissingPermission")
             AudioRecord(
@@ -205,54 +299,124 @@ class MicService : Service() {
                 maxOf(minBuf, chunkBytes * 8),
             )
         } catch (e: Exception) {
+            encoder?.close()
             setStatus("No se pudo abrir el micrófono: ${e.message}")
             return
         }
         if (rec.state != AudioRecord.STATE_INITIALIZED) {
+            encoder?.close()
             setStatus("Micrófono no disponible (¿permiso?)")
             rec.release()
             return
         }
+        // Wi-Fi power saving batches packets (tens to hundreds of ms); keep the radio awake.
+        val wifiLock = if (sess.loopback) null else wifiLock()
+        val streaming = "Transmitiendo a la PC" +
+            if (sess.v2) " (${sess.codec.uppercase()}/${if (sess.udp) "UDP" else "TCP"})" else ""
         try {
             val out = s.getOutputStream()
-            val header = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
-                .put("MICO".toByteArray(Charsets.US_ASCII))
-                .put(1).put(CHANNELS.toByte()).put(BITS.toByte()).put(0)
-                .putInt(SAMPLE_RATE)
-            out.write(header.array())
+            if (sess.v2) {
+                val hex = sess.id.joinToString("") { "%02x".format(it) }
+                val transport = if (sess.udp) "udp" else "tcp"
+                out.write("OK ${sess.codec} $transport $SAMPLE_RATE $CHANNELS $hex\n".toByteArray())
+            } else {
+                val header = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
+                    .put("MICO".toByteArray(Charsets.US_ASCII))
+                    .put(1).put(CHANNELS.toByte()).put(BITS.toByte()).put(0)
+                    .putInt(SAMPLE_RATE)
+                out.write(header.array())
+            }
             out.flush()
+            if (sess.udp) {
+                // The control socket carries nothing more; EOF means the PC left.
+                Thread({
+                    try { while (s.getInputStream().read() >= 0) {} } catch (_: IOException) {}
+                    sess.closed = true
+                }, "mico-control").start()
+            }
+
+            val packet = ByteArray(8 + 4000)
+            val pb = ByteBuffer.wrap(packet).order(ByteOrder.LITTLE_ENDIAN)
+            var seq = 0
+            val emit: (ByteArray, Int) -> Unit = { data, n ->
+                when {
+                    !sess.v2 -> out.write(data, 0, n)
+                    sess.udp -> {
+                        val peer = sess.peer
+                        if (peer != null) {
+                            pb.clear()
+                            pb.put(sess.id, 0, 4).putInt(seq).put(data, 0, n)
+                            // A lost or unreachable network must not stop or delay capture.
+                            try { udp?.send(DatagramPacket(packet, 8 + n, peer)) } catch (_: IOException) {}
+                        }
+                    }
+                    else -> {
+                        pb.clear()
+                        pb.putShort((4 + n).toShort()).putInt(seq).put(data, 0, n)
+                        out.write(packet, 0, 6 + n)
+                    }
+                }
+                seq++
+            }
 
             rec.startRecording()
-            setStatus("Transmitiendo a la PC")
+            setStatus(streaming)
+            val started = SystemClock.elapsedRealtime()
             val buf = ByteArray(chunkBytes)
             var silenced = false
             var chunks = 0
-            while (running) {
+            while (running && !sess.closed) {
                 val n = rec.read(buf, 0, buf.size)
                 if (n < 0) {
                     setStatus("Error leyendo micrófono ($n)")
                     break
                 }
-                if (n > 0) out.write(buf, 0, n)
+                if (n > 0) {
+                    if (encoder != null) encoder.encode(buf, n, emit) else emit(buf, n)
+                }
+                if (sess.udp) {
+                    val last = maxOf(sess.lastHello, started)
+                    if (SystemClock.elapsedRealtime() - last > UDP_TIMEOUT_MS) {
+                        Log.i(TAG, "udp keepalives stopped")
+                        break
+                    }
+                }
                 // Android silently feeds zeros when another app takes the mic or we
                 // lost background access; check about once per second.
-                if (Build.VERSION.SDK_INT >= 29 && ++chunks % 100 == 0) {
+                if (Build.VERSION.SDK_INT >= 29 && ++chunks % (1000 / frameMs) == 0) {
                     val now = rec.activeRecordingConfiguration?.isClientSilenced == true
                     if (now != silenced) {
                         silenced = now
                         setStatus(
                             if (now) "Micrófono silenciado por Android (otra app lo usa o falta permiso)"
-                            else "Transmitiendo a la PC"
+                            else streaming
                         )
                     }
                 }
             }
         } catch (e: IOException) {
             Log.i(TAG, "client disconnected: ${e.message}")
+        } catch (e: RuntimeException) {
+            // MediaCodec throws IllegalStateException/CodecException (e.g. the system
+            // reclaimed the codec); end this session instead of crashing the app.
+            Log.w(TAG, "stream failed", e)
         } finally {
             try { rec.stop() } catch (_: Exception) {}
             rec.release()
+            encoder?.close()
+            try { wifiLock?.release() } catch (_: Exception) {}
         }
+    }
+
+    private fun wifiLock(): WifiManager.WifiLock? = try {
+        val mode = if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+        else @Suppress("DEPRECATION") WifiManager.WIFI_MODE_FULL_HIGH_PERF
+        applicationContext.getSystemService(WifiManager::class.java)
+            .createWifiLock(mode, "mico:stream")
+            .apply { setReferenceCounted(false); acquire() }
+    } catch (e: Exception) {
+        Log.w(TAG, "wifi lock unavailable", e)
+        null
     }
 
     private fun ongoing(text: String): Notification {
