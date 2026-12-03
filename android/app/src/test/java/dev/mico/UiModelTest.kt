@@ -25,6 +25,34 @@ class UiModelTest {
         assertEquals(24, MeterModel.segmentsFor(32768))
     }
 
+    @Test fun meterLightsRealisticPeaksOnThe04Scale() {
+        // 04: 24 segments over -48..0 dBFS of the sample peak.
+        assertEquals(18, MeterModel.segmentsFor(8000))   // -12.2 dBFS: three quarters
+        assertEquals(24, MeterModel.segmentsFor(32767))  // full scale: all of them
+        assertEquals(21, MeterModel.segmentsFor(16000))  // -6.2 dBFS
+        assertEquals(12, MeterModel.segmentsFor(2048))   // -24 dBFS
+        assertEquals(1, MeterModel.segmentsFor(164))     // -46 dBFS: a quiet room
+    }
+
+    @Test fun loudSpeechFillsTheMeterEndToEnd() {
+        // A 20 ms chunk of a 440 Hz tone with RMS ~8000 (peak ~11300), gain +1 dB, as
+        // MicService publishes it, read once by the UI after three chunks.
+        val chunk = ByteArray(1920)
+        val tap = LevelTap()
+        repeat(3) {
+            for (i in 0 until 960) {
+                val v = (11300 * Math.sin(2 * Math.PI * 440 * i / 48000.0)).roundToInt()
+                chunk[2 * i] = v.toByte()
+                chunk[2 * i + 1] = (v shr 8).toByte()
+            }
+            tap.publish(Pcm.scale(chunk, chunk.size, MicSettings(gainDb = 1).factor()))
+        }
+        val m = MeterModel()
+        m.update(tap.take(), muted = false, nowMs = 0)
+        assertEquals(20, m.lit)
+        assertEquals(-1, m.peakSegment)
+    }
+
     @Test fun meterColorsByZone() {
         // Segment i stands for -48 + 2 * (i + 1) dBFS: yellow above -12, red above -3.
         assertEquals(MeterModel.Zone.SAFE, MeterModel.zone(17))  // -12

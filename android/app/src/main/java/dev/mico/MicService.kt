@@ -358,27 +358,54 @@ class MicService : Service() {
         // frame). The internal buffer gives headroom against hiccups.
         val frameMs = if (encoder != null) 20 else 10
         val chunkBytes = SAMPLE_RATE * frameMs / 1000 * CHANNELS * (BITS / 8)
-        val rec = try {
-            @Suppress("MissingPermission")
-            AudioRecord(
-                MediaRecorder.AudioSource.MIC,
-                SAMPLE_RATE, channelMask, encoding,
-                maxOf(minBuf, chunkBytes * 8),
-            )
-        } catch (e: Exception) {
+        val recBytes = maxOf(minBuf, chunkBytes * 8)
+        var openError: Exception? = null
+        /** An initialized recorder on [source], or null (logged) when Android refuses it. */
+        fun open(source: Capture): AudioRecord? {
+            val r = try {
+                @Suppress("MissingPermission")
+                AudioRecord(
+                    if (source == Capture.VOICE) MediaRecorder.AudioSource.VOICE_COMMUNICATION
+                    else MediaRecorder.AudioSource.MIC,
+                    SAMPLE_RATE, channelMask, encoding, recBytes,
+                )
+            } catch (e: Exception) {
+                Log.w(TAG, "recorder $source refused", e)
+                openError = e
+                return null
+            }
+            if (r.state == AudioRecord.STATE_INITIALIZED) return r
+            Log.w(TAG, "recorder $source not initialized")
+            r.release()
+            return null
+        }
+        /** [want], or MIC when the voice-call path fails at 48 kHz. */
+        fun openOrMic(want: Capture): Pair<AudioRecord, Capture>? {
+            open(want)?.let { return it to want }
+            if (want == Capture.MIC) return null
+            Log.w(TAG, "VOICE_COMMUNICATION capture unavailable at $SAMPLE_RATE Hz: using MIC")
+            return open(Capture.MIC)?.let { it to Capture.MIC }
+        }
+        fun attachEffects(r: AudioRecord): Effects {
+            val fx = Effects().also { it.attach(r.audioSessionId, Controls.settings, Controls.explicitEffects) }
+            Controls.effects = fx
+            fx.apply(Controls.settings, Controls.explicitEffects) // a SET may have landed before publishing
+            return fx
+        }
+
+        // NS/AEC only work on the voice-call path on Qualcomm HALs (see [Capture]).
+        var seenSettings = Controls.settings
+        var seenExplicit = Controls.explicitEffects
+        var wanted = Capture.of(seenSettings, seenExplicit, Effects.available)
+        val first = openOrMic(wanted)
+        if (first == null) {
             encoder?.close()
-            setStatus("No se pudo abrir el micrófono: ${e.message}")
+            setStatus(openError?.let { "No se pudo abrir el micrófono: ${it.message}" } ?: "Micrófono no disponible (¿permiso?)")
             return
         }
-        if (rec.state != AudioRecord.STATE_INITIALIZED) {
-            encoder?.close()
-            setStatus("Micrófono no disponible (¿permiso?)")
-            rec.release()
-            return
-        }
-        val effects = Effects().also { it.attach(rec.audioSessionId, Controls.settings, Controls.explicitEffects) }
-        Controls.effects = effects
-        effects.apply(Controls.settings, Controls.explicitEffects) // a SET may have landed before publishing
+        var rec = first.first
+        var source = first.second
+        var effects = attachEffects(rec)
         // Wi-Fi power saving batches packets (tens to hundreds of ms); keep the radio awake.
         val wifiLock = if (sess.loopback) null else wifiLock()
         val streaming = "Transmitiendo a la PC" +
@@ -443,6 +470,35 @@ class MicService : Service() {
                 }
                 if (n > 0) {
                     val settings = Controls.settings
+                    val explicit = Controls.explicitEffects
+                    // Reference checks only: settings objects change only on a command.
+                    if (settings !== seenSettings || explicit !== seenExplicit) {
+                        seenSettings = settings
+                        seenExplicit = explicit
+                        val want = Capture.of(settings, explicit, Effects.available)
+                        if (want != wanted) {
+                            wanted = want
+                            if (want != source) {
+                                // The source of a live AudioRecord is fixed: swap the recorder,
+                                // keeping the client, the session, the encoder and the buffer.
+                                Log.i(TAG, "capture source $source -> $want")
+                                if (Controls.effects === effects) Controls.effects = null
+                                effects.release()
+                                try { rec.stop() } catch (_: Exception) {}
+                                rec.release()
+                                val next = openOrMic(want)
+                                if (next == null) {
+                                    setStatus("Micrófono no disponible (¿permiso?)")
+                                    break
+                                }
+                                rec = next.first
+                                source = next.second
+                                effects = attachEffects(rec)
+                                rec.startRecording()
+                                // buf still holds the old recorder's last chunk: send it below.
+                            }
+                        }
+                    }
                     if (settings.mute) {
                         // The meter shows the input in grey while muted; never a clip.
                         level.publish(Pcm.peak(Pcm.level(buf, n)))

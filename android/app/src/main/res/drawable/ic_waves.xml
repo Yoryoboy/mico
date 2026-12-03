@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The three sound waves of the logo beside the mute button (viewBox -6 -6 60 152). -->
+<!-- The three sound waves of the logo beside the mute button. 04 draws them in a 60x152
+     viewBox (-6 -6) with overflow visible: the outer arc reaches x=85 and y=-2.8..142.8.
+     The viewport is widened to x=-6..90 so every arc fits, at the design's 64/60 scale. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="64dp"
-    android:height="168dp"
-    android:viewportWidth="60"
+    android:width="102.4dp"
+    android:height="162.13dp"
+    android:viewportWidth="96"
     android:viewportHeight="152">
     <group android:translateX="6" android:translateY="6">
         <path android:strokeColor="@color/teal" android:strokeWidth="10" android:strokeLineCap="round" android:pathData="M15.9,44.56 A30,30 0 0,1 15.9,95.44" />

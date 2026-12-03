@@ -207,6 +207,20 @@ class Effects {
     }
 }
 
+/**
+ * Capture path for the recorder. Qualcomm HALs run their noise suppressor and echo
+ * canceller (Fluence) only on the voice-call path, so explicitly turning either on moves
+ * the capture to VOICE_COMMUNICATION; everything else, AGC included, stays on MIC.
+ */
+enum class Capture {
+    MIC, VOICE;
+
+    companion object {
+        fun of(s: MicSettings, explicit: Set<String>, available: Effects.Availability): Capture =
+            if ((available.ns && s.ns && "ns" in explicit) || (available.aec && s.aec && "aec" in explicit)) VOICE else MIC
+    }
+}
+
 /** Process-wide settings, persisted so they survive reconnects and restarts. */
 object Controls {
     private const val PREFS = "mico"

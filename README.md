@@ -111,6 +111,10 @@ desktop/mico-ctl.py --host my-tablet mute
 - Effects not offered by the tablet show as "no disponible en esta tablet".
   An effect you never set keeps Android's default for the microphone; once you set it
   (on or off), the tablet follows your setting on every stream.
+  Turning on noise suppression or echo cancellation switches the tablet to its
+  voice-call capture mode (the only path where many tablets, e.g. Qualcomm ones, actually
+  run these effects), so the sound may change a little; with both off it goes back to
+  the normal microphone. The stream keeps running across the switch.
   Echo cancellation only removes what the tablet itself plays (e.g. Moonlight audio
   on its speaker).
 - Exit code 1 and a message on stderr on errors (bad value, tablet unreachable,
