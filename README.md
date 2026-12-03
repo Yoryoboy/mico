@@ -42,8 +42,8 @@ desktop/mico-bridge.py
 desktop/mico-bridge.py --pair
 
 # Local network or Tailscale (needs the token: --pair or --token)
-desktop/mico-bridge.py --host 192.168.50.196
-desktop/mico-bridge.py --host sm-p613        # Tailscale MagicDNS name
+desktop/mico-bridge.py --host 192.168.1.50 
+desktop/mico-bridge.py --host my-tablet           # Tailscale MagicDNS name
 ```
 
 Then pick **Mico (Tablet)** as the input in KDE (System Settings → Sound) or in any app.

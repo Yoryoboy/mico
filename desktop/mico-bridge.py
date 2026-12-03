@@ -3,7 +3,7 @@
 
 Transports:
   (default)     USB: `adb forward tcp:PORT tcp:PORT`, connect to 127.0.0.1
-  --host ADDR   network: local IP (LAN) or Tailscale name/IP (e.g. sm-p613)
+  --host ADDR   network: local IP (LAN) or Tailscale name/IP (e.g. my-tablet)
 
 Network connections need the pairing token shown in the app. Pair once over USB
 with `--pair` (saved to ~/.config/mico/config.json) or pass `--token`.
@@ -235,7 +235,7 @@ def main():
     ap = argparse.ArgumentParser(
         description="Usa el micrófono de la tablet Android como entrada de audio (PipeWire).")
     ap.add_argument("-H", "--host",
-                    help="IP de LAN o nombre/IP Tailscale de la tablet (ej. sm-p613). Sin esto: USB/adb")
+                    help="IP de LAN o nombre/IP Tailscale de la tablet (ej. my-tablet). Sin esto: USB/adb")
     ap.add_argument("-t", "--token", help="token de emparejamiento (por defecto, el guardado con --pair)")
     ap.add_argument("--pair", action="store_true",
                     help="obtiene el token por USB, lo guarda en ~/.config/mico y sale")
