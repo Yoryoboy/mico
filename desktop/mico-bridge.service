@@ -1,0 +1,16 @@
+# systemd user unit: keeps mico-bridge running from login and restarts it if it dies.
+# Install: see "Run the bridge as a service" in README.md.
+[Unit]
+Description=Mico bridge (tablet microphone as a PipeWire source)
+After=pipewire.service network-online.target
+Wants=pipewire.service
+
+[Service]
+# Extra arguments, e.g. MICO_ARGS=--host my-tablet (empty = USB/adb).
+EnvironmentFile=-%h/.config/mico/bridge.env
+ExecStart=%h/.local/bin/mico-bridge $MICO_ARGS
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target

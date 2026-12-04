@@ -98,6 +98,24 @@ When the app is not reachable (killed, tablet rebooted) the bridge opens it thro
 every 30 s, over USB or adb over Wi-Fi (`adb tcpip 5555` once, then
 `adb connect <tablet-ip>:5555`). With `--host`, the adb device matching that host is used.
 
+### Run the bridge as a service
+
+A systemd user unit starts the bridge at login and restarts it if it ever exits.
+The bridge itself already waits and reconnects while the tablet is off or unreachable.
+
+```sh
+ln -sf "$PWD/desktop/mico-bridge.py" ~/.local/bin/mico-bridge
+mkdir -p ~/.config/mico ~/.config/systemd/user
+echo 'MICO_ARGS=--host my-tablet' > ~/.config/mico/bridge.env   # omit for USB/adb
+cp desktop/mico-bridge.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now mico-bridge
+
+journalctl --user -u mico-bridge -f    # logs
+```
+
+Stop any bridge you started by hand first: only one can run per PC.
+
 ## Control the tablet from the PC
 
 `mico-ctl.py` opens its own control connection (USB by default, `--host` for
