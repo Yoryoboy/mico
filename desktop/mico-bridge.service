@@ -2,7 +2,7 @@
 # Install: see "Run the bridge as a service" in README.md.
 [Unit]
 Description=Mico bridge (tablet microphone as a PipeWire source)
-After=pipewire.service network-online.target
+After=pipewire.service
 Wants=pipewire.service
 
 [Service]
