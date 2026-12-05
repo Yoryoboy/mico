@@ -6,7 +6,7 @@ After=pipewire.service
 Wants=pipewire.service
 
 [Service]
-# Extra arguments, e.g. MICO_ARGS=--host my-tablet (empty = USB/adb).
+# Extra arguments, e.g. MICO_ARGS=--host lan --host my-tablet (empty = USB/adb).
 EnvironmentFile=-%h/.config/mico/bridge.env
 ExecStart=%h/.local/bin/mico-bridge $MICO_ARGS
 Restart=always

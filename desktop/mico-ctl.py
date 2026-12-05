@@ -146,7 +146,8 @@ def main(argv=None):
                "ns|agc|aec on|off|toggle")
     ap.add_argument("action", nargs="?", help="acción (sin acción: muestra el estado)")
     ap.add_argument("value", nargs="?", help="valor de la acción")
-    ap.add_argument("-H", "--host", help="IP de LAN o nombre/IP Tailscale de la tablet. Sin esto: USB/adb")
+    ap.add_argument("-H", "--host", help="IP de LAN, nombre/IP Tailscale de la tablet o `lan` "
+                                          "(la busca en la red local por mDNS). Sin esto: USB/adb")
     ap.add_argument("-t", "--token", help="token de emparejamiento (por defecto, el guardado con --pair)")
     ap.add_argument("-s", "--serial", help="serial adb de la tablet (si hay más de un dispositivo)")
     ap.add_argument("-p", "--port", type=int, default=bridge.PORT)
@@ -160,15 +161,29 @@ def main(argv=None):
     try:
         request = to_request(args.action, args.value)
         token = args.token or bridge.load_config().get("token")
-        if args.host:
-            host = args.host
+        if args.host == bridge.LAN:
+            try:
+                hosts = bridge.discover_lan()
+            except bridge.DiscoveryError as e:
+                raise CtlError(str(e)) from None
+            if not hosts:
+                raise CtlError("no se encontró la tablet en la red local (mDNS). ¿App abierta? ¿Misma red?")
+        elif args.host:
+            hosts = [args.host]
         else:
             serial = bridge.pick_device(args.serial)
             if not serial:
                 raise CtlError("no hay tablet autorizada por adb (o hay varias: usá --serial, o --host)")
             bridge.forward(serial, args.port)
-            host = "127.0.0.1"
-        sess, state = open_session(host, args.port, token)
+            hosts = ["127.0.0.1"]
+        # Several tablets may announce Mico: the first one accepting the token wins.
+        for i, host in enumerate(hosts):
+            try:
+                sess, state = open_session(host, args.port, token)
+                break
+            except CtlError:
+                if i == len(hosts) - 1:
+                    raise
         try:
             if request:
                 state = sess.request(request)

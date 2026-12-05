@@ -4,6 +4,9 @@
 Transports:
   (default)     USB: `adb forward tcp:PORT tcp:PORT`, connect to 127.0.0.1
   --host ADDR   network: local IP (LAN) or Tailscale name/IP (e.g. my-tablet)
+  --host lan    network: find the tablet on the local network (mDNS, _mico._tcp)
+                --host can repeat; each attempt tries them in order, e.g.
+                `--host lan --host my-tablet` = local network first, Tailscale else.
 
 Network connections need the pairing token shown in the app. Pair once over USB
 with `--pair` (saved to ~/.config/mico/config.json) or pass `--token`.
@@ -99,6 +102,66 @@ def resolve_ipv4(host):
         return {ai[4][0] for ai in socket.getaddrinfo(host, None, socket.AF_INET)}
     except OSError:
         return set()
+
+
+# ---------------------------------------------------------------- discovery
+
+MDNS_TYPE = "_mico._tcp"
+LAN = "lan"
+
+
+def parse_avahi(out):
+    """IPv4 addresses of resolved Mico services in `avahi-browse -rpt` output, once each."""
+    addrs = []
+    for line in out.splitlines():
+        f = line.split(";")
+        if len(f) >= 9 and f[0] == "=" and f[2] == "IPv4" and f[4] == MDNS_TYPE:
+            if f[7] not in addrs:
+                addrs.append(f[7])
+    return addrs
+
+
+class DiscoveryError(OSError):
+    pass
+
+
+def discover_lan():
+    """Tablets announcing Mico on the local network, or [] when none is announced.
+    Raises DiscoveryError when discovery itself cannot run (no avahi, daemon down)."""
+    if not shutil.which("avahi-browse"):
+        raise DiscoveryError("`--host lan` necesita avahi-browse (paquete avahi)")
+    try:
+        r = subprocess.run(["avahi-browse", "-rpt", MDNS_TYPE],
+                           capture_output=True, text=True, timeout=5)
+    except subprocess.TimeoutExpired as e:
+        out = e.stdout or b""
+        return parse_avahi(out.decode(errors="replace") if isinstance(out, bytes) else out)
+    except OSError as e:
+        raise DiscoveryError(f"avahi-browse falló: {e}") from None
+    if r.returncode != 0 and not r.stdout:
+        raise DiscoveryError("avahi-browse falló (¿está corriendo avahi-daemon?): "
+                             + (r.stderr.strip() or f"código {r.returncode}"))
+    return parse_avahi(r.stdout)
+
+
+def candidates(hosts, discover=discover_lan, on_error=None):
+    """Hosts to try, in order: `lan` expands to the tablets found by mDNS. When
+    discovery cannot run, `on_error` gets the error (if given) and `lan` adds nothing."""
+    out = []
+    for h in hosts:
+        found = [h]
+        if h == LAN:
+            try:
+                found = discover()
+            except DiscoveryError as e:
+                if on_error is None:
+                    raise
+                on_error(e)
+                found = []
+        for c in found:
+            if c not in out:
+                out.append(c)
+    return out
 
 
 def pick_device(serial, host=None):
@@ -445,13 +508,29 @@ class Source:
                 self.proc.kill()
 
 
+def connect_any(hosts, port, token, codec, transport, kbps):
+    """(host, stream) of the first host that accepts us. A token rejection only wins
+    when no host accepts: another tablet on the LAN may announce Mico too."""
+    error = OSError("no hay tablet a la vista (¿app abierta? ¿misma red?)")
+    for h in hosts:
+        try:
+            return h, connect(h, port, token, codec, transport, kbps)
+        except AuthError as e:
+            error = e
+        except (OSError, ValueError) as e:
+            if not isinstance(error, AuthError):
+                error = e
+    raise error
+
+
 # ---------------------------------------------------------------- main
 
 def main():
     ap = argparse.ArgumentParser(
         description="Usa el micrófono de la tablet Android como entrada de audio (PipeWire).")
-    ap.add_argument("-H", "--host",
-                    help="IP de LAN o nombre/IP Tailscale de la tablet (ej. my-tablet). Sin esto: USB/adb")
+    ap.add_argument("-H", "--host", action="append",
+                    help="IP de LAN, nombre/IP Tailscale (ej. my-tablet) o `lan` (busca la tablet en la "
+                         "red local por mDNS). Se puede repetir: se prueban en orden. Sin esto: USB/adb")
     ap.add_argument("-t", "--token", help="token de emparejamiento (por defecto, el guardado con --pair)")
     ap.add_argument("--pair", action="store_true",
                     help="obtiene el token por USB, lo guarda en ~/.config/mico y sale")
@@ -492,6 +571,12 @@ def main():
         log("Aviso: sin token. Emparejá por USB con --pair o pasá --token (lo muestra la app).")
 
     stop = False
+    warned = set()
+
+    def warn_discovery(e):
+        if str(e) not in warned:  # once per distinct cause, the loop retries every 2 s
+            warned.add(str(e))
+            log(f"Aviso: {e}")
 
     def on_signal(*_):
         nonlocal stop
@@ -512,7 +597,7 @@ def main():
     while not stop:
         try:
             if args.host:
-                host = args.host
+                hosts = candidates(args.host, on_error=warn_discovery)
             else:
                 serial = pick_device(args.serial)
                 if not serial:
@@ -522,23 +607,30 @@ def main():
                     time.sleep(2)
                     continue
                 forward(serial, args.port)
-                host = "127.0.0.1"
+                hosts = ["127.0.0.1"]
             try:
                 use = "tcp" if time.monotonic() < udp_off_until else transport
-                stream = connect(host, args.port, token, codec, use, args.bitrate)
+                host, stream = connect_any(hosts, args.port, token, codec, use, args.bitrate)
             except AuthError as e:
                 log(f"{e}. Emparejá con --pair o revisá --token.")
                 time.sleep(5)
                 continue
             except (OSError, ValueError) as e:
                 if not quiet:
-                    log(f"Sin conexión con {host}:{args.port} ({e}); reintentando...")
+                    log(f"Sin conexión con {', '.join(hosts) or ' / '.join(args.host)}:{args.port} "
+                        f"({e}); reintentando...")
                     quiet = True
                 # The app is not running (killed, tablet rebooted): open it through adb,
                 # over USB or Wi-Fi, so Android grants it the microphone again.
                 if time.monotonic() - last_launch > RELAUNCH_EVERY:
                     last_launch = time.monotonic()
-                    serial = pick_device(args.serial, args.host)
+                    serial = None
+                    # A stopped app announces nothing, so `lan` alone resolves to no
+                    # host: fall back to the only adb device (USB or Wi-Fi).
+                    for h in (hosts if args.host and hosts else [None]):
+                        serial = pick_device(args.serial, h)
+                        if serial:
+                            break
                     if serial:
                         launch_app(serial)
                 time.sleep(2)
