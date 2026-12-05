@@ -11,6 +11,8 @@ import android.content.pm.ServiceInfo
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
@@ -147,6 +149,7 @@ class MicService : Service() {
     override fun onDestroy() {
         running = false
         foreground = false
+        unannounce()
         session?.close()
         closeQuietly(server)
         controlSockets.forEach(::closeQuietly) // unblocks idle control sessions
@@ -165,6 +168,7 @@ class MicService : Service() {
                 ss.reuseAddress = true
                 ss.bind(InetSocketAddress(PORT), 4)
                 server = ss
+                announce()
                 setStatus("Esperando a la PC (puerto $PORT)")
                 while (running) {
                     val s = try { ss.accept() } catch (e: IOException) { break }
@@ -192,6 +196,42 @@ class MicService : Service() {
             Log.e(TAG, "server error", e)
             setStatus("Error: ${e.message}")
         }
+    }
+
+    @Volatile private var nsdListener: NsdManager.RegistrationListener? = null
+
+    /**
+     * Announces the server on the local network as `_mico._tcp` (mDNS), so the PC finds
+     * the tablet with `mico-bridge --host lan` even when its DHCP address changes.
+     * Only presence and port are published; the pairing token still guards access.
+     */
+    @Synchronized
+    private fun announce() {
+        if (!running || nsdListener != null) return // stopped meanwhile, or already announced
+        val info = NsdServiceInfo().apply {
+            serviceName = "Mico ${Build.MODEL}"
+            serviceType = "_mico._tcp"
+            port = PORT
+        }
+        val listener = object : NsdManager.RegistrationListener {
+            override fun onServiceRegistered(i: NsdServiceInfo) { Log.i(TAG, "mDNS: ${i.serviceName}") }
+            override fun onRegistrationFailed(i: NsdServiceInfo, code: Int) { Log.w(TAG, "mDNS failed: $code") }
+            override fun onServiceUnregistered(i: NsdServiceInfo) {}
+            override fun onUnregistrationFailed(i: NsdServiceInfo, code: Int) {}
+        }
+        try {
+            getSystemService(NsdManager::class.java).registerService(info, NsdManager.PROTOCOL_DNS_SD, listener)
+            nsdListener = listener
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "mDNS unavailable", e)
+        }
+    }
+
+    @Synchronized
+    private fun unannounce() {
+        val l = nsdListener ?: return
+        nsdListener = null
+        try { getSystemService(NsdManager::class.java).unregisterService(l) } catch (_: RuntimeException) {}
     }
 
     /** Receives UDP keepalives and learns where to send the current session's audio. */

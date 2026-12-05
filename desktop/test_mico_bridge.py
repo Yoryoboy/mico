@@ -241,5 +241,105 @@ class ProtocolTest(unittest.TestCase):
         self.assertEqual(reason, "no_udp")
 
 
+
+AVAHI = (
+    "+;enp5s0;IPv4;Mico\\032SM-P613;_mico._tcp;local\n"
+    "=;enp5s0;IPv6;Mico\\032SM-P613;_mico._tcp;local;tab.local;fe80::1;28200;\n"
+    "=;enp5s0;IPv4;Mico\\032SM-P613;_mico._tcp;local;tab.local;192.168.50.196;28200;\n"
+    "=;wlan0;IPv4;Mico\\032SM-P613;_mico._tcp;local;tab.local;192.168.50.196;28200;\n"
+    "=;enp5s0;IPv4;Otro;_http._tcp;local;x.local;192.168.50.9;80;\n"
+    "=;enp5s0;IPv4;Mico\\032Otra;_mico._tcp;local;b.local;192.168.50.77;28200;\n"
+)
+
+
+class DiscoveryTest(unittest.TestCase):
+    def test_parse_avahi_keeps_resolved_ipv4_mico_services_once(self):
+        self.assertEqual(bridge.parse_avahi(AVAHI), ["192.168.50.196", "192.168.50.77"])
+
+    def test_parse_avahi_empty(self):
+        self.assertEqual(bridge.parse_avahi(""), [])
+
+    def test_lan_expands_to_discovered_addresses_in_order(self):
+        got = bridge.candidates(["lan", "sm-p613"], discover=lambda: ["192.168.50.196"])
+        self.assertEqual(got, ["192.168.50.196", "sm-p613"])
+
+    def test_lan_without_discovery_falls_through(self):
+        self.assertEqual(bridge.candidates(["lan", "sm-p613"], discover=lambda: []), ["sm-p613"])
+
+    def test_plain_hosts_unchanged_and_deduplicated(self):
+        got = bridge.candidates(["10.0.0.5", "lan", "10.0.0.5"], discover=lambda: ["10.0.0.5"])
+        self.assertEqual(got, ["10.0.0.5"])
+
+
+    def test_discovery_failure_is_reported_and_skipped(self):
+        def broken():
+            raise bridge.DiscoveryError("sin avahi")
+        seen = []
+        got = bridge.candidates(["lan", "sm-p613"], discover=broken, on_error=seen.append)
+        self.assertEqual(got, ["sm-p613"])
+        self.assertEqual([str(e) for e in seen], ["sin avahi"])
+
+    def test_discovery_failure_raises_without_handler(self):
+        def broken():
+            raise bridge.DiscoveryError("sin avahi")
+        with self.assertRaises(bridge.DiscoveryError):
+            bridge.candidates(["lan"], discover=broken)
+
+
+class FallbackTest(unittest.TestCase):
+    def dead_port(self):
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+        s.close()
+        return port
+
+    def test_first_reachable_host_wins(self):
+        tab = FakeTablet(b"OK pcm tcp 48000 1 0123456789abcdef\n", transport="tcp")
+        # A name that does not resolve comes first, so the bridge must move on.
+        host, s = bridge.connect_any(["no-such-host.invalid", "127.0.0.1"], tab.port,
+                                     "tok", "pcm", "tcp", 32)
+        s.sock.close()
+        tab.close()
+        self.assertEqual(host, "127.0.0.1")
+
+    def test_all_unreachable_raises_last_error(self):
+        with self.assertRaises(OSError):
+            bridge.connect_any(["127.0.0.1"], self.dead_port(), "t", "pcm", "tcp", 32)
+
+    def test_wrong_tablet_token_tries_next_then_auth_error(self):
+        tab = FakeTablet(b"ERR token\n")
+        with self.assertRaises(bridge.AuthError):
+            bridge.connect_any(["127.0.0.1"], tab.port, "bad", "opus", "udp", 32)
+        tab.close()
+
+    def test_token_rejection_survives_a_later_dead_host(self):
+        tab = FakeTablet(b"ERR token\n")
+        with self.assertRaises(bridge.AuthError):
+            bridge.connect_any(["127.0.0.1", "no-such-host.invalid"], tab.port,
+                               "bad", "opus", "udp", 32)
+        tab.close()
+
+    def test_later_accepting_host_wins_over_token_rejection(self):
+        bad = FakeTablet(b"ERR token\n")
+        good = FakeTablet(b"OK pcm tcp 48000 1 0123456789abcdef\n", transport="tcp")
+        # Both fakes listen on 127.0.0.1; tell them apart through per-host ports.
+        ports = {"a": bad.port, "b": good.port}
+        real = bridge.connect
+        bridge.connect = lambda h, _p, *a: real("127.0.0.1", ports[h], *a)
+        try:
+            host, s = bridge.connect_any(["a", "b"], 0, "tok", "pcm", "tcp", 32)
+        finally:
+            bridge.connect = real
+        s.sock.close()
+        bad.close()
+        good.close()
+        self.assertEqual(host, "b")
+
+    def test_no_candidates_is_oserror(self):
+        with self.assertRaises(OSError):
+            bridge.connect_any([], 1, "t", "pcm", "tcp", 32)
+
+
 if __name__ == "__main__":
     unittest.main()

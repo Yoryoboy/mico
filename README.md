@@ -86,7 +86,16 @@ desktop/mico-bridge.py --pair
 # Local network or Tailscale (needs the token: --pair or --token)
 desktop/mico-bridge.py --host 192.168.1.50
 desktop/mico-bridge.py --host my-tablet           # Tailscale MagicDNS name
+desktop/mico-bridge.py --host lan                 # find it on the local network (mDNS)
+desktop/mico-bridge.py --host lan --host my-tablet   # local network first, else Tailscale
 ```
+
+`--host` can repeat; every connection attempt tries the hosts in order. `lan` finds the
+tablet on the local network: while running, the app announces itself over mDNS as
+`_mico._tcp` (`avahi-browse -rt _mico._tcp` lists it), so its DHCP address may change
+freely. Discovery needs `avahi-browse` (avahi) on the PC and a network that lets
+multicast through (most home Wi-Fi does; some guest/"AP isolation" networks don't).
+If several tablets announce Mico, the one accepting the saved token wins.
 
 Then pick **Mico (Tablet)** as the input in KDE (System Settings → Sound) or in any app.
 Volume and mute work like any other input (`pactl set-source-volume mico 150%`).
@@ -106,7 +115,7 @@ The bridge itself already waits and reconnects while the tablet is off or unreac
 ```sh
 mkdir -p ~/.local/bin ~/.config/mico ~/.config/systemd/user
 ln -sf "$PWD/desktop/mico-bridge.py" ~/.local/bin/mico-bridge
-echo 'MICO_ARGS=--host my-tablet' > ~/.config/mico/bridge.env   # omit for USB/adb
+echo 'MICO_ARGS=--host lan --host my-tablet' > ~/.config/mico/bridge.env   # omit for USB/adb
 cp desktop/mico-bridge.service ~/.config/systemd/user/
 systemctl --user daemon-reload
 systemctl --user enable --now mico-bridge
@@ -120,7 +129,8 @@ Stop any bridge you started by hand first: only one can run per PC.
 ## Control the tablet from the PC
 
 `mico-ctl.py` opens its own control connection (USB by default, `--host` for
-LAN/Tailscale with the same token), so the audio stream keeps running:
+LAN/Tailscale, or `--host lan` to find the tablet by mDNS, with the same token),
+so the audio stream keeps running:
 
 ```sh
 desktop/mico-ctl.py                 # show the current state
